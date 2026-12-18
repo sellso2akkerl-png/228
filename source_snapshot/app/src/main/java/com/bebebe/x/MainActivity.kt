@@ -8,6 +8,7 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.widget.*
 import android.graphics.Color
+import android.provider.OpenableColumns
 import java.io.*
 import java.util.zip.*
 import org.benf.cfr.reader.api.CfrDriver
@@ -19,7 +20,9 @@ class MainActivity : Activity() {
     private lateinit var log: TextView
     private lateinit var exportButton: Button
 
+    @Volatile
     private var resultDir: File? = null
+
     private var sourceName = "archive"
 
     private val purple = Color.rgb(177, 105, 255)
@@ -37,7 +40,7 @@ class MainActivity : Activity() {
             setBackgroundColor(dark)
         }
 
-        page.addView(label("BEBEBE X 2.0", 30f, purple, true))
+        page.addView(label("BEBEBE X 3.0", 30f, purple, true))
         page.addView(label("Java Decompiler • Archive Analyzer", 14f, Color.WHITE))
 
         val pick = Button(this).apply {
@@ -70,9 +73,14 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(25, 23, 40))
         }
 
-        page.addView(scroll, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
+        page.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
 
         setContentView(page)
     }
@@ -120,19 +128,19 @@ class MainActivity : Activity() {
     private fun processArchive(uri: Uri) {
         status.text = "Обработка архива…"
         exportButton.isEnabled = false
+        resultDir = null
 
         Thread {
             try {
                 val name = queryName(uri) ?: "input.jar"
                 sourceName = name.substringBeforeLast('.', name)
 
-                val base = File(cacheDir, "bebebe_output").apply {
-                    deleteRecursively()
-                    mkdirs()
-                }
+                val base = File(cacheDir, "bebebe_output")
+                base.deleteRecursively()
+                check(base.mkdirs()) { "Не удалось создать папку" }
 
                 val javaDir = File(base, "decompiled")
-                javaDir.mkdirs()
+                check(javaDir.mkdirs()) { "Не удалось создать decompiled" }
 
                 var count = 0
                 var classCount = 0
@@ -152,6 +160,14 @@ class MainActivity : Activity() {
                             }
 
                             val out = File(base, safe)
+
+                            if (!out.canonicalPath.startsWith(
+                                    base.canonicalPath + File.separator
+                                ) && out.canonicalPath != base.canonicalPath
+                            ) {
+                                zip.closeEntry()
+                                continue
+                            }
 
                             if (entry.isDirectory) {
                                 out.mkdirs()
@@ -176,7 +192,7 @@ class MainActivity : Activity() {
 
                                 count++
 
-                                if (safe.endsWith(".class")) {
+                                if (safe.endsWith(".class", true)) {
                                     classCount++
                                 }
                             }
@@ -201,6 +217,8 @@ class MainActivity : Activity() {
                 var decompiled = 0
                 val errors = mutableListOf<String>()
 
+                // CFR обрабатывает классы отдельными заданиями.
+                // Ошибка одного класса не останавливает остальные.
                 for (classFile in classFiles) {
                     try {
                         val relative = classFile.relativeTo(base)
@@ -219,13 +237,13 @@ class MainActivity : Activity() {
 
                     } catch (e: Exception) {
                         errors.add(
-                            "${classFile.name}: ${e.message}"
+                            "${classFile.name}: ${e.message ?: "ошибка"}"
                         )
                     }
                 }
 
                 val report = buildString {
-                    appendLine("BEBEBE X 2.0")
+                    appendLine("BEBEBE X 3.0")
                     appendLine("Файл: $name")
                     appendLine("Извлечено файлов: $count")
                     appendLine("Найдено CLASS: $classCount")
@@ -235,8 +253,7 @@ class MainActivity : Activity() {
                     appendLine()
                     appendLine("Исходники находятся в decompiled/")
                     appendLine()
-
-                    errors.take(100).forEach {
+                    errors.take(200).forEach {
                         appendLine(it)
                     }
                 }
@@ -248,7 +265,6 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     status.text =
                         "Готово: $count файлов, $decompiled Java-классов"
-
                     log.text = report
                     exportButton.isEnabled = true
                 }
@@ -302,8 +318,8 @@ class MainActivity : Activity() {
         val normalized = raw.replace('\\', '/')
 
         if (normalized.startsWith("/")) return null
-        if (normalized.split('/').any { it == ".." }) return null
         if (normalized.contains('\u0000')) return null
+        if (normalized.split('/').any { it == ".." }) return null
 
         return normalized
     }
@@ -311,7 +327,7 @@ class MainActivity : Activity() {
     private fun queryName(uri: Uri): String? {
         contentResolver.query(
             uri,
-            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            arrayOf(OpenableColumns.DISPLAY_NAME),
             null,
             null,
             null
