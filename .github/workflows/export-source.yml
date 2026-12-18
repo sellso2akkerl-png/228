@@ -1,0 +1,30 @@
+name: Export BEBEBE X source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract project archive
+        run: |
+          unzip -o BEBEBE_X_Android_Project.zip -d unpacked
+          test -d unpacked/BEBEBE_X_Android
+          mkdir -p source_snapshot
+          cp -R unpacked/BEBEBE_X_Android/. source_snapshot/
+
+      - name: Publish source snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B source-export
+          git add source_snapshot
+          git commit -m "Export BEBEBE X source"
+          git push origin source-export
