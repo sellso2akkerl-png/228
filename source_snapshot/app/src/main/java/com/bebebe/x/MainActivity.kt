@@ -13,7 +13,6 @@ import java.io.*
 import java.util.zip.*
 import org.benf.cfr.reader.api.CfrDriver
 import org.benf.cfr.reader.api.OutputSinkFactory
-import org.benf.cfr.reader.api.SinkReturns
 
 class MainActivity : Activity() {
 
@@ -137,11 +136,22 @@ class MainActivity : Activity() {
                 sourceName = name.substringBeforeLast('.', name)
 
                 val base = File(cacheDir, "bebebe_output")
-                base.deleteRecursively()
-                check(base.mkdirs()) { "Не удалось создать папку" }
+
+                if (base.exists()) {
+                    check(base.deleteRecursively()) {
+                        "Не удалось очистить папку"
+                    }
+                }
+
+                check(base.mkdirs() || base.isDirectory) {
+                    "Не удалось создать папку"
+                }
 
                 val javaDir = File(base, "decompiled")
-                check(javaDir.mkdirs()) { "Не удалось создать decompiled" }
+
+                check(javaDir.mkdirs() || javaDir.isDirectory) {
+                    "Не удалось создать decompiled"
+                }
 
                 var count = 0
                 var classCount = 0
@@ -164,22 +174,29 @@ class MainActivity : Activity() {
 
                             if (!out.canonicalPath.startsWith(
                                     base.canonicalPath + File.separator
-                                )) {
+                                ) && out.canonicalPath != base.canonicalPath
+                            ) {
                                 zip.closeEntry()
                                 continue
                             }
 
                             if (entry.isDirectory) {
-                                out.mkdirs()
+                                check(out.mkdirs() || out.isDirectory) {
+                                    "Не удалось создать папку: ${entry.name}"
+                                }
                             } else {
-                                out.parentFile?.mkdirs()
+                                check(out.parentFile?.let {
+                                    it.mkdirs() || it.isDirectory
+                                } ?: false) {
+                                    "Не удалось создать папку для: ${entry.name}"
+                                }
 
                                 FileOutputStream(out).use { stream ->
                                     val buffer = ByteArray(8192)
 
                                     while (true) {
                                         val n = zip.read(buffer)
-                                        if (n < 0) break
+                                        if (n <= 0) break
 
                                         bytes += n
                                         require(bytes <= MAX_BYTES) {
@@ -214,56 +231,33 @@ class MainActivity : Activity() {
                     }
                     .toList()
 
-                val errors = mutableListOf<String>()
                 var decompiled = 0
+                val errors = mutableListOf<String>()
 
-                // Группируем классы по пакетам.
-                // CFR получает все классы одного пакета вместе.
-                val groups = classFiles.groupBy {
-                    it.parentFile?.absolutePath ?: ""
-                }
-
-                for ((_, group) in groups) {
+                for (classFile in classFiles) {
                     try {
-                        val javaCodeByName = decompile(group)
+                        val relative = classFile.relativeTo(base)
+                            .invariantSeparatorsPath
 
-                        for (classFile in group) {
-                            val className = classFile.nameWithoutExtension
-                            val javaCode = javaCodeByName[className]
+                        val outputFile = File(
+                            javaDir,
+                            relative.removeSuffix(".class") + ".java"
+                        )
 
-                            if (javaCode.isNullOrBlank()) {
-                                errors.add(
-                                    "${classFile.name}: CFR не вернул Java-код"
-                                )
-                                continue
-                            }
-
-                            val relative = classFile.relativeTo(base)
-                                .invariantSeparatorsPath
-
-                            val outputFile = File(
-                                javaDir,
-                                relative.removeSuffix(".class") + ".java"
-                            )
-
-                            outputFile.parentFile?.mkdirs()
-                            outputFile.writeText(javaCode)
-
-                            if (outputFile.length() > 0) {
-                                decompiled++
-                            } else {
-                                errors.add(
-                                    "${classFile.name}: пустой файл"
-                                )
-                            }
+                        check(outputFile.parentFile?.let {
+                            it.mkdirs() || it.isDirectory
+                        } ?: false) {
+                            "Не удалось создать папку для Java-файла"
                         }
+
+                        val javaCode = decompile(classFile)
+                        outputFile.writeText(javaCode)
+                        decompiled++
 
                     } catch (e: Exception) {
-                        group.forEach {
-                            errors.add(
-                                "${it.name}: ${e.message ?: "ошибка CFR"}"
-                            )
-                        }
+                        errors.add(
+                            "${classFile.name}: ${e.message ?: "ошибка"}"
+                        )
                     }
                 }
 
@@ -278,7 +272,7 @@ class MainActivity : Activity() {
                     appendLine()
                     appendLine("Исходники находятся в decompiled/")
                     appendLine()
-                    errors.take(500).forEach {
+                    errors.take(200).forEach {
                         appendLine(it)
                     }
                 }
@@ -303,12 +297,8 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun decompile(
-        classFiles: List<File>
-    ): Map<String, String> {
-
-        val results = linkedMapOf<String, String>()
-        val exceptionMessages = mutableListOf<String>()
+    private fun decompile(classFile: File): String {
+        val result = StringBuilder()
 
         val sinkFactory = object : OutputSinkFactory {
 
@@ -316,97 +306,31 @@ class MainActivity : Activity() {
                 sinkType: OutputSinkFactory.SinkType,
                 available: Collection<OutputSinkFactory.SinkClass>
             ): List<OutputSinkFactory.SinkClass> {
-
-                return when (sinkType) {
-                    OutputSinkFactory.SinkType.JAVA -> {
-                        if (available.contains(
-                                OutputSinkFactory.SinkClass.DECOMPILED
-                            )
-                        ) {
-                            listOf(
-                                OutputSinkFactory.SinkClass.DECOMPILED,
-                                OutputSinkFactory.SinkClass.STRING
-                            )
-                        } else {
-                            listOf(OutputSinkFactory.SinkClass.STRING)
-                        }
-                    }
-
-                    OutputSinkFactory.SinkType.EXCEPTION -> {
-                        if (available.contains(
-                                OutputSinkFactory.SinkClass.EXCEPTION_MESSAGE
-                            )
-                        ) {
-                            listOf(
-                                OutputSinkFactory.SinkClass.EXCEPTION_MESSAGE,
-                                OutputSinkFactory.SinkClass.STRING
-                            )
-                        } else {
-                            listOf(OutputSinkFactory.SinkClass.STRING)
-                        }
-                    }
-
-                    else -> listOf(OutputSinkFactory.SinkClass.STRING)
-                }
+                return listOf(OutputSinkFactory.SinkClass.STRING)
             }
 
             override fun <T> getSink(
                 sinkType: OutputSinkFactory.SinkType,
                 sinkClass: OutputSinkFactory.SinkClass
             ): OutputSinkFactory.Sink<T> {
-
-                return when {
-                    sinkType == OutputSinkFactory.SinkType.JAVA &&
-                    sinkClass == OutputSinkFactory.SinkClass.DECOMPILED -> {
-                        OutputSinkFactory.Sink { value ->
-                            val item = value as SinkReturns.Decompiled
-                            val key = item.getClassName()
-                            val java = item.getJava()
-
-                            results[key] = java
-                        }
-                    }
-
-                    sinkType == OutputSinkFactory.SinkType.JAVA &&
-                    sinkClass == OutputSinkFactory.SinkClass.STRING -> {
-                        OutputSinkFactory.Sink { value ->
-                            val text = value.toString()
-                            val key = classFiles.firstOrNull {
-                                it.nameWithoutExtension !in results
-                            }?.nameWithoutExtension
-
-                            if (key != null && text.isNotBlank()) {
-                                results[key] = text
-                            }
-                        }
-                    }
-
-                    sinkType == OutputSinkFactory.SinkType.EXCEPTION -> {
-                        OutputSinkFactory.Sink { value ->
-                            exceptionMessages.add(value.toString())
-                        }
-                    }
-
-                    else -> {
-                        OutputSinkFactory.Sink { }
+                return OutputSinkFactory.Sink { value ->
+                    if (sinkType == OutputSinkFactory.SinkType.JAVA) {
+                        result.append(value.toString())
                     }
                 }
             }
         }
 
-        val driver = CfrDriver.Builder()
+        CfrDriver.Builder()
             .withOutputSink(sinkFactory)
             .build()
+            .analyse(listOf(classFile.absolutePath))
 
-        driver.analyse(classFiles.map { it.absolutePath })
-
-        if (results.isEmpty() && exceptionMessages.isNotEmpty()) {
-            throw IllegalStateException(
-                exceptionMessages.take(5).joinToString("\n")
-            )
+        require(result.isNotBlank()) {
+            "CFR не вернул Java-код"
         }
 
-        return results
+        return result.toString()
     }
 
     private fun safePath(raw: String): String? {
@@ -415,7 +339,6 @@ class MainActivity : Activity() {
         if (normalized.startsWith("/")) return null
         if (normalized.contains('\u0000')) return null
         if (normalized.split('/').any { it == ".." }) return null
-        if (normalized.isBlank()) return null
 
         return normalized
     }
