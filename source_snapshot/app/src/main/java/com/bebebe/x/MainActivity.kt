@@ -13,6 +13,7 @@ import java.io.*
 import java.util.zip.*
 import org.benf.cfr.reader.api.CfrDriver
 import org.benf.cfr.reader.api.OutputSinkFactory
+import org.benf.cfr.reader.api.SinkReturns
 
 class MainActivity : Activity() {
 
@@ -40,7 +41,7 @@ class MainActivity : Activity() {
             setBackgroundColor(dark)
         }
 
-        page.addView(label("BEBEBE X 3.0", 30f, purple, true))
+        page.addView(label("BEBEBE X 3.1", 30f, purple, true))
         page.addView(label("Java Decompiler • Archive Analyzer", 14f, Color.WHITE))
 
         val pick = Button(this).apply {
@@ -163,8 +164,7 @@ class MainActivity : Activity() {
 
                             if (!out.canonicalPath.startsWith(
                                     base.canonicalPath + File.separator
-                                ) && out.canonicalPath != base.canonicalPath
-                            ) {
+                                )) {
                                 zip.closeEntry()
                                 continue
                             }
@@ -179,7 +179,7 @@ class MainActivity : Activity() {
 
                                     while (true) {
                                         val n = zip.read(buffer)
-                                        if (n <= 0) break
+                                        if (n < 0) break
 
                                         bytes += n
                                         require(bytes <= MAX_BYTES) {
@@ -214,36 +214,61 @@ class MainActivity : Activity() {
                     }
                     .toList()
 
-                var decompiled = 0
                 val errors = mutableListOf<String>()
+                var decompiled = 0
 
-                // CFR обрабатывает классы отдельными заданиями.
-                // Ошибка одного класса не останавливает остальные.
-                for (classFile in classFiles) {
+                // Группируем классы по пакетам.
+                // CFR получает все классы одного пакета вместе.
+                val groups = classFiles.groupBy {
+                    it.parentFile?.absolutePath ?: ""
+                }
+
+                for ((_, group) in groups) {
                     try {
-                        val relative = classFile.relativeTo(base)
-                            .invariantSeparatorsPath
+                        val javaCodeByName = decompile(group)
 
-                        val outputFile = File(
-                            javaDir,
-                            relative.removeSuffix(".class") + ".java"
-                        )
+                        for (classFile in group) {
+                            val className = classFile.nameWithoutExtension
+                            val javaCode = javaCodeByName[className]
 
-                        outputFile.parentFile?.mkdirs()
+                            if (javaCode.isNullOrBlank()) {
+                                errors.add(
+                                    "${classFile.name}: CFR не вернул Java-код"
+                                )
+                                continue
+                            }
 
-                        val javaCode = decompile(classFile)
-                        outputFile.writeText(javaCode)
-                        decompiled++
+                            val relative = classFile.relativeTo(base)
+                                .invariantSeparatorsPath
+
+                            val outputFile = File(
+                                javaDir,
+                                relative.removeSuffix(".class") + ".java"
+                            )
+
+                            outputFile.parentFile?.mkdirs()
+                            outputFile.writeText(javaCode)
+
+                            if (outputFile.length() > 0) {
+                                decompiled++
+                            } else {
+                                errors.add(
+                                    "${classFile.name}: пустой файл"
+                                )
+                            }
+                        }
 
                     } catch (e: Exception) {
-                        errors.add(
-                            "${classFile.name}: ${e.message ?: "ошибка"}"
-                        )
+                        group.forEach {
+                            errors.add(
+                                "${it.name}: ${e.message ?: "ошибка CFR"}"
+                            )
+                        }
                     }
                 }
 
                 val report = buildString {
-                    appendLine("BEBEBE X 3.0")
+                    appendLine("BEBEBE X 3.1")
                     appendLine("Файл: $name")
                     appendLine("Извлечено файлов: $count")
                     appendLine("Найдено CLASS: $classCount")
@@ -253,7 +278,7 @@ class MainActivity : Activity() {
                     appendLine()
                     appendLine("Исходники находятся в decompiled/")
                     appendLine()
-                    errors.take(200).forEach {
+                    errors.take(500).forEach {
                         appendLine(it)
                     }
                 }
@@ -278,8 +303,12 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun decompile(classFile: File): String {
-        val result = StringBuilder()
+    private fun decompile(
+        classFiles: List<File>
+    ): Map<String, String> {
+
+        val results = linkedMapOf<String, String>()
+        val exceptionMessages = mutableListOf<String>()
 
         val sinkFactory = object : OutputSinkFactory {
 
@@ -287,31 +316,97 @@ class MainActivity : Activity() {
                 sinkType: OutputSinkFactory.SinkType,
                 available: Collection<OutputSinkFactory.SinkClass>
             ): List<OutputSinkFactory.SinkClass> {
-                return listOf(OutputSinkFactory.SinkClass.STRING)
+
+                return when (sinkType) {
+                    OutputSinkFactory.SinkType.JAVA -> {
+                        if (available.contains(
+                                OutputSinkFactory.SinkClass.DECOMPILED
+                            )
+                        ) {
+                            listOf(
+                                OutputSinkFactory.SinkClass.DECOMPILED,
+                                OutputSinkFactory.SinkClass.STRING
+                            )
+                        } else {
+                            listOf(OutputSinkFactory.SinkClass.STRING)
+                        }
+                    }
+
+                    OutputSinkFactory.SinkType.EXCEPTION -> {
+                        if (available.contains(
+                                OutputSinkFactory.SinkClass.EXCEPTION_MESSAGE
+                            )
+                        ) {
+                            listOf(
+                                OutputSinkFactory.SinkClass.EXCEPTION_MESSAGE,
+                                OutputSinkFactory.SinkClass.STRING
+                            )
+                        } else {
+                            listOf(OutputSinkFactory.SinkClass.STRING)
+                        }
+                    }
+
+                    else -> listOf(OutputSinkFactory.SinkClass.STRING)
+                }
             }
 
             override fun <T> getSink(
                 sinkType: OutputSinkFactory.SinkType,
                 sinkClass: OutputSinkFactory.SinkClass
             ): OutputSinkFactory.Sink<T> {
-                return OutputSinkFactory.Sink { value ->
-                    if (sinkType == OutputSinkFactory.SinkType.JAVA) {
-                        result.append(value.toString())
+
+                return when {
+                    sinkType == OutputSinkFactory.SinkType.JAVA &&
+                    sinkClass == OutputSinkFactory.SinkClass.DECOMPILED -> {
+                        OutputSinkFactory.Sink { value ->
+                            val item = value as SinkReturns.Decompiled
+                            val key = item.getClassName()
+                            val java = item.getJava()
+
+                            results[key] = java
+                        }
+                    }
+
+                    sinkType == OutputSinkFactory.SinkType.JAVA &&
+                    sinkClass == OutputSinkFactory.SinkClass.STRING -> {
+                        OutputSinkFactory.Sink { value ->
+                            val text = value.toString()
+                            val key = classFiles.firstOrNull {
+                                it.nameWithoutExtension !in results
+                            }?.nameWithoutExtension
+
+                            if (key != null && text.isNotBlank()) {
+                                results[key] = text
+                            }
+                        }
+                    }
+
+                    sinkType == OutputSinkFactory.SinkType.EXCEPTION -> {
+                        OutputSinkFactory.Sink { value ->
+                            exceptionMessages.add(value.toString())
+                        }
+                    }
+
+                    else -> {
+                        OutputSinkFactory.Sink { }
                     }
                 }
             }
         }
 
-        CfrDriver.Builder()
+        val driver = CfrDriver.Builder()
             .withOutputSink(sinkFactory)
             .build()
-            .analyse(listOf(classFile.absolutePath))
 
-        require(result.isNotBlank()) {
-            "CFR не вернул Java-код"
+        driver.analyse(classFiles.map { it.absolutePath })
+
+        if (results.isEmpty() && exceptionMessages.isNotEmpty()) {
+            throw IllegalStateException(
+                exceptionMessages.take(5).joinToString("\n")
+            )
         }
 
-        return result.toString()
+        return results
     }
 
     private fun safePath(raw: String): String? {
@@ -320,6 +415,7 @@ class MainActivity : Activity() {
         if (normalized.startsWith("/")) return null
         if (normalized.contains('\u0000')) return null
         if (normalized.split('/').any { it == ".." }) return null
+        if (normalized.isBlank()) return null
 
         return normalized
     }
