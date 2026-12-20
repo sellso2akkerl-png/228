@@ -514,7 +514,7 @@ class MainActivity : Activity() {
                 classFiles.forEachIndexed { index, classFile ->
                     try {
                         if (index % 25 == 0) {
-                            setStatus("Procyon: \${index + 1}/\${classFiles.size} CLASS…")
+                            setStatus("Procyon: ${index + 1}/${classFiles.size} CLASS…")
                         }
 
                         val writer = StringWriter()
@@ -547,7 +547,7 @@ class MainActivity : Activity() {
 
                             val simpleName = classFile.nameWithoutExtension
                                 .replace(Regex("[^A-Za-z0-9_$]"), "_")
-                                .ifBlank { "Unknown_\${index}" }
+                                .ifBlank { "Unknown_${index}" }
 
                             val relativePath = listOf(
                                 packagePath,
@@ -610,7 +610,7 @@ class MainActivity : Activity() {
                                 "",
                                 "",
                                 "",
-                                "ERROR: \${e.javaClass.simpleName}"
+                                "ERROR: ${e.javaClass.simpleName}"
                             ).joinToString(",") { value ->
                                 "\"" + value.replace("\"", "\"\"") + "\""
                             }
