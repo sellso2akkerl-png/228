@@ -42,8 +42,8 @@ class MainActivity : Activity() {
             setBackgroundColor(dark)
         }
 
-        page.addView(label("BEBEBE X 3.3", 30f, purple, true))
-        page.addView(label("Java Decompiler • Archive Analyzer", 14f, Color.WHITE))
+        page.addView(label("BEBEBE X 3.4", 30f, purple, true))
+        page.addView(label("Java Decompiler • Dependency Analyzer", 14f, Color.WHITE))
 
         val pick = Button(this).apply {
             text = "Выбрать JAR / APK / ZIP"
@@ -138,7 +138,6 @@ class MainActivity : Activity() {
                 val name = queryName(uri) ?: "input.jar"
                 sourceName = name.substringBeforeLast('.', name)
 
-                // Постоянная папка приложения вместо cacheDir.
                 val base = File(filesDir, "bebebe_output")
 
                 if (base.exists()) {
@@ -228,6 +227,30 @@ class MainActivity : Activity() {
                 require(count > 0) {
                     "Архив пуст или повреждён"
                 }
+
+                // Ищем JAR-зависимости внутри распакованного архива.
+                val jarFiles = base.walkTopDown()
+                    .filter {
+                        it.isFile &&
+                        it.extension.equals("jar", true) &&
+                        !it.absolutePath.startsWith(
+                            javaDir.absolutePath + File.separator
+                        )
+                    }
+                    .toList()
+
+                // Корневая папка содержит отдельно распакованные CLASS.
+                // JAR-файлы добавляются как дополнительные зависимости.
+                val classPathEntries = mutableListOf<String>()
+                classPathEntries.add(base.absolutePath)
+
+                jarFiles.forEach { jar ->
+                    classPathEntries.add(jar.absolutePath)
+                }
+
+                val extraClassPath = classPathEntries
+                    .distinct()
+                    .joinToString(File.pathSeparator)
 
                 val classFiles = base.walkTopDown()
                     .filter {
@@ -367,7 +390,7 @@ class MainActivity : Activity() {
 
                     try {
                         val options = mapOf(
-                            "extraclasspath" to base.absolutePath,
+                            "extraclasspath" to extraClassPath,
                             "silent" to "true"
                         )
 
@@ -395,14 +418,20 @@ class MainActivity : Activity() {
                 }
 
                 val report = buildString {
-                    appendLine("BEBEBE X 3.3")
+                    appendLine("BEBEBE X 3.4")
                     appendLine("Файл: $name")
                     appendLine("Извлечено файлов: $count")
                     appendLine("Найдено CLASS: $classCount")
+                    appendLine("Найдено JAR-зависимостей: ${jarFiles.size}")
                     appendLine("Декомпилировано: $decompiled")
                     appendLine("Java-файлов сохранено: $decompiled")
                     appendLine("Ошибок: ${errorSnapshot.size}")
                     appendLine("Размер: $bytes байт")
+                    appendLine()
+                    appendLine("Список найденных JAR:")
+                    jarFiles.forEach {
+                        appendLine(it.relativeTo(base).invariantSeparatorsPath)
+                    }
                     appendLine()
                     appendLine("Исходники находятся в decompiled/")
                     appendLine()
@@ -413,7 +442,6 @@ class MainActivity : Activity() {
 
                 File(base, "BEBEBE_ANALYSIS.txt").writeText(report)
 
-                // Проверяем, что результаты действительно записаны.
                 val savedFiles = base.walkTopDown()
                     .filter { it.isFile }
                     .toList()
@@ -426,7 +454,7 @@ class MainActivity : Activity() {
 
                 runOnUiThread {
                     status.text =
-                        "Готово: $count файлов, $decompiled Java-классов"
+                        "Готово: $count файлов, $decompiled Java, ${jarFiles.size} JAR"
 
                     log.text = report
                     exportButton.isEnabled = true
@@ -514,7 +542,6 @@ class MainActivity : Activity() {
                 ZipOutputStream(BufferedOutputStream(raw)).use { zip ->
 
                     files.forEach { file ->
-
                         val relative = file.relativeTo(dir)
                             .invariantSeparatorsPath
 
@@ -561,3 +588,5 @@ class MainActivity : Activity() {
         private const val MAX_BYTES = 512L * 1024L * 1024L
     }
 }
+
+    
