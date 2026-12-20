@@ -742,6 +742,7 @@ class MainActivity : Activity() {
                     asm_analysis.csv — анализ байткода
 
                     ${if (vineflowerErrorMessage.isNotBlank()) "ОШИБКА VINEFLOWER:\\n$vineflowerErrorMessage" else ""}
+                    ${if (procyonErrorDetails.isNotBlank()) "ОШИБКИ PROCYON (первые записи):\\n" + procyonErrorDetails.lines().take(18).joinToString("\\n") else ""}
                     """.trimIndent()
                 )
 
