@@ -21,7 +21,6 @@ import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
 import com.strobel.assembler.metadata.ArrayTypeLoader
 import com.strobel.assembler.metadata.CompositeTypeLoader
 import com.strobel.assembler.metadata.JarTypeLoader
-import com.strobel.assembler.metadata.InputTypeLoader
 import java.util.jar.JarFile
 import com.strobel.decompiler.Decompiler as ProcyonDecompiler
 import com.strobel.decompiler.DecompilerSettings
@@ -550,7 +549,6 @@ class MainActivity : Activity() {
 
                         // Android не предоставляет стандартный JDK ClasspathTypeLoader
                         // (он зависит от sun.misc.URLClassPath). Загружаем целевой CLASS
-                        // напрямую из байтов, не создавая InputTypeLoader по умолчанию.
                         val classBytes = classFile.readBytes()
                         val internalName = ClassReader(classBytes).className
                         val procyonSettings = DecompilerSettings.javaDefaults()
@@ -566,9 +564,7 @@ class MainActivity : Activity() {
                         jarFiles.forEach { dependencyJar ->
                             runCatching { typeLoaders.add(JarTypeLoader(JarFile(dependencyJar))) }
                         }
-                        // InputTypeLoader normalizes type names before consulting the
                         // Android/JAR loaders, as recommended by Procyon's hosting API.
-                        procyonSettings.typeLoader = InputTypeLoader(
                             CompositeTypeLoader(*typeLoaders.toTypedArray())
                         )
 
