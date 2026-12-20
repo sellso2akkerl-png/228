@@ -79,6 +79,10 @@ class MainActivity : Activity() {
             showJavaFiles()
         }
 
+        addButton(content, "Восстановить Gradle-проект") {
+            createRecoveredProject()
+        }
+
         addButton(content, "Умный поиск") {
             searchFiles()
         }
@@ -1172,6 +1176,176 @@ class MainActivity : Activity() {
             }
         }
         return digest.digest()
+    }
+
+    private fun createRecoveredProject() {
+        val root = resultDir
+        if (root == null || !root.isDirectory) {
+            showResult("Сначала выбери и обработай APK, JAR или ZIP.")
+            return
+        }
+
+        Thread {
+            try {
+                setStatus("Создание Gradle-проекта…")
+                val project = File(root, "recovered_project")
+                if (project.exists()) {
+                    check(project.deleteRecursively()) { "Не удалось очистить старый проект" }
+                }
+                val app = File(project, "app")
+                val javaRoot = File(app, "src/main/java")
+                val libs = File(app, "libs")
+                val assets = File(app, "src/main/assets")
+                check(javaRoot.mkdirs() || javaRoot.isDirectory)
+                check(libs.mkdirs() || libs.isDirectory)
+                check(assets.mkdirs() || assets.isDirectory)
+
+                val best = File(root, "decompiled_best")
+                val cfr = File(root, "decompiled")
+                val source = if (best.exists() && best.walkTopDown().any {
+                        it.isFile && it.extension.equals("java", true)
+                    }) best else cfr
+                var javaCopied = 0
+                source.walkTopDown().filter {
+                    it.isFile && it.extension.equals("java", true)
+                }.forEach { file ->
+                    val target = File(javaRoot, file.relativeTo(source).path)
+                    check(target.canonicalPath.startsWith(javaRoot.canonicalPath + File.separator)) {
+                        "Недопустимый путь исходника"
+                    }
+                    target.parentFile?.mkdirs()
+                    file.copyTo(target, overwrite = true)
+                    javaCopied++
+                }
+
+                val jarFiles = root.walkTopDown().filter {
+                    it.isFile && it.extension.equals("jar", true) &&
+                        !it.absolutePath.startsWith(project.absolutePath + File.separator)
+                }.toList()
+                jarFiles.forEach { jar ->
+                    val target = File(libs, jar.name)
+                    if (!target.exists()) jar.copyTo(target)
+                }
+
+                val extractedAssets = File(root, "assets")
+                var assetCount = 0
+                if (extractedAssets.isDirectory) {
+                    extractedAssets.walkTopDown().filter { it.isFile }.forEach { file ->
+                        val target = File(assets, file.relativeTo(extractedAssets).path)
+                        target.parentFile?.mkdirs()
+                        file.copyTo(target, overwrite = true)
+                        assetCount++
+                    }
+                }
+
+                File(project, "settings.gradle").writeText("""
+                    pluginManagement {
+                        repositories { google(); mavenCentral(); gradlePluginPortal() }
+                    }
+                    dependencyResolutionManagement {
+                        repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+                        repositories { google(); mavenCentral() }
+                    }
+                    rootProject.name = "RecoveredProject"
+                    include(":app")
+                """.trimIndent())
+
+                File(project, "build.gradle").writeText("""
+                    plugins {
+                        id 'com.android.application' version '8.7.3' apply false
+                    }
+                """.trimIndent())
+
+                File(app, "build.gradle").writeText("""
+                    plugins { id 'com.android.application' }
+
+                    android {
+                        namespace 'recovered.project'
+                        compileSdk 35
+                        defaultConfig {
+                            applicationId 'recovered.project'
+                            minSdk 26
+                            targetSdk 28
+                            versionCode 1
+                            versionName '1.0-recovered'
+                        }
+                        compileOptions {
+                            sourceCompatibility JavaVersion.VERSION_17
+                            targetCompatibility JavaVersion.VERSION_17
+                        }
+                    }
+
+                    dependencies {
+                        implementation fileTree(dir: 'libs', include: ['*.jar'])
+                    }
+                """.trimIndent())
+
+                File(app, "src/main/AndroidManifest.xml").writeText("""
+                    <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                        <application
+                            android:label="Recovered project"
+                            android:allowBackup="false"
+                            android:supportsRtl="true">
+                        </application>
+                    </manifest>
+                """.trimIndent())
+
+                val payload = File(project, "recovered_payload")
+                listOf("res", "lib", "META-INF").forEach { name ->
+                    val from = File(root, name)
+                    if (from.isDirectory) {
+                        from.walkTopDown().filter { it.isFile }.forEach { file ->
+                            val target = File(File(payload, name), file.relativeTo(from).path)
+                            target.parentFile?.mkdirs()
+                            file.copyTo(target, overwrite = true)
+                        }
+                    }
+                }
+
+                File(project, "README_RECOVERY.md").writeText("""
+                    # Recovered project
+
+                    Generated from the selected archive by BEBEBE X.
+
+                    Java source files copied: $javaCopied
+                    JAR dependencies copied to app/libs: \${jarFiles.size}
+                    Raw assets copied: $assetCount
+
+                    ## Build
+                    Requires JDK 17, Android SDK 35 and Gradle 8.9 or newer.
+                    Run: gradle assembleDebug
+
+                    ## Limitations
+                    This is a reconstruction scaffold, not a guaranteed original project.
+                    Decompiled Java may be incomplete or incorrect. Original APK binary
+                    resources are preserved in recovered_payload/res and are not converted
+                    into editable Android XML resources. The original manifest, signing
+                    configuration, exact dependencies and launcher activity cannot always
+                    be recovered from an APK/JAR alone. Resolve compiler errors and missing
+                    dependencies before expecting equivalent runtime behavior.
+                """.trimIndent())
+
+                val report = """
+                    GRADLE PROJECT GENERATED
+
+                    Project folder: recovered_project/
+                    Java source files copied: $javaCopied
+                    JAR dependencies copied: \${jarFiles.size}
+                    Assets copied: $assetCount
+
+                    A real Gradle build requires JDK 17 and Android SDK 35.
+                    The project is a scaffold; compile errors and missing resources
+                    may remain. Original binary APK resources are preserved, not decoded.
+                """.trimIndent()
+                File(root, "recovery_report.txt").writeText(report)
+                showResult(report + "\n\nПроект включён в следующий экспорт ZIP.")
+                setStatus("Gradle-проект создан")
+                runOnUiThread { exportButton.isEnabled = true }
+            } catch (e: Exception) {
+                setStatus("Ошибка восстановления проекта")
+                showResult("Не удалось создать Gradle-проект: " + e.message)
+            }
+        }.start()
     }
 
     private fun createExport() {
