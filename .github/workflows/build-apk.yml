@@ -36,6 +36,11 @@ jobs:
             cp -r source_snapshot/. .
           fi
 
+      - name: Bundle Android API classes for Procyon
+        run: |
+          mkdir -p app/src/main/assets
+          cp "$ANDROID_HOME/platforms/android-35/android.jar" app/src/main/assets/android-api.jar
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
