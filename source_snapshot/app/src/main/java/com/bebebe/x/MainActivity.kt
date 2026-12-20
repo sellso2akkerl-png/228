@@ -476,7 +476,7 @@ class MainActivity : Activity() {
                         val builder = Decompiler.builder()
                             .inputs(*classFiles.toTypedArray())
                             .output(DirectoryResultSaver(vineflowerDir))
-                            .option("include-runtime", false)
+                            .option("include-runtime", true)
 
                         if (jarFiles.isNotEmpty()) {
                             builder.libraries(*jarFiles.toTypedArray())
