@@ -21,6 +21,9 @@ import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
 import org.jetbrains.java.decompiler.struct.StructClass
 import org.jetbrains.java.decompiler.util.DataInputFullStream
 import com.strobel.assembler.metadata.ArrayTypeLoader
+import com.strobel.assembler.metadata.CompositeTypeLoader
+import com.strobel.assembler.metadata.JarTypeLoader
+import java.util.jar.JarFile
 import com.strobel.decompiler.Decompiler as ProcyonDecompiler
 import com.strobel.decompiler.DecompilerSettings
 import com.strobel.decompiler.PlainTextOutput
@@ -557,7 +560,19 @@ class MainActivity : Activity() {
                         val classBytes = classFile.readBytes()
                         val internalName = ClassReader(classBytes).className
                         val procyonSettings = DecompilerSettings.javaDefaults()
-                        procyonSettings.typeLoader = ArrayTypeLoader(classBytes)
+                        val androidApiJar = File(cacheDir, "android-api.jar")
+                        if (!androidApiJar.exists()) {
+                            assets.open("android-api.jar").use { input ->
+                                androidApiJar.outputStream().use { output -> input.copyTo(output) }
+                            }
+                        }
+                        val typeLoaders = mutableListOf<com.strobel.assembler.metadata.ITypeLoader>()
+                        typeLoaders.add(ArrayTypeLoader(classBytes))
+                        typeLoaders.add(JarTypeLoader(JarFile(androidApiJar)))
+                        jarFiles.forEach { dependencyJar ->
+                            runCatching { typeLoaders.add(JarTypeLoader(JarFile(dependencyJar))) }
+                        }
+                        procyonSettings.typeLoader = CompositeTypeLoader(*typeLoaders.toTypedArray())
 
                         val writer = StringWriter()
                         val textOutput = PlainTextOutput(writer)
