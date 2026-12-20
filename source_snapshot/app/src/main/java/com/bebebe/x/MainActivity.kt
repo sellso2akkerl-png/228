@@ -408,8 +408,9 @@ class MainActivity : Activity() {
 
                 val javaCount = javaDir.walkTopDown()
                     .count { it.isFile && it.extension == "java" }
-
+            runOnUiThread {
                 exportButton.isEnabled = true
+            }
 
                 setStatus("Обработка завершена")
                 showResult(
