@@ -1,8 +1,6 @@
 package com.bebebe.x
 
 import android.app.AlertDialog
-import org.jetbrains.java.decompiler.api.Decompiler
-import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
 import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
@@ -18,6 +16,8 @@ import java.util.zip.*
 import org.benf.cfr.reader.api.CfrDriver
 import org.benf.cfr.reader.api.OutputSinkFactory
 import org.benf.cfr.reader.api.SinkReturns
+import org.jetbrains.java.decompiler.api.Decompiler
+import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
 
 class MainActivity : Activity() {
 
@@ -46,7 +46,7 @@ class MainActivity : Activity() {
             setBackgroundColor(dark)
         }
 
-        page.addView(label("BEBEBE X 3.7", 29f, purple, true))
+        page.addView(label("BEBEBE X 4.0", 29f, purple, true))
         page.addView(label("ULTIMATE ANALYZER", 14f, Color.WHITE))
 
         val scroll = ScrollView(this)
@@ -105,7 +105,7 @@ class MainActivity : Activity() {
             label("Результаты", 18f, Color.WHITE, true)
         )
 
-        log = label("BEBEBE X 3.7 готов.", 12f, Color.LTGRAY)
+        log = label("BEBEBE X 4.0 готов.", 12f, Color.LTGRAY)
         content.addView(log)
 
         page.addView(
@@ -446,26 +446,23 @@ class MainActivity : Activity() {
                         showResult("Ошибка CFR: ${e.message}")
                     }
                 }
-          
-                // Второй движок: Vineflower
+
+                // Второй движок: Vineflower. Результаты хранятся отдельно от CFR.
                 var vineflowerErrors = 0
+                var vineflowerErrorMessage = ""
+
+                val vineflowerDir = File(destination, "decompiled_vineflower")
+
+                if (vineflowerDir.exists()) {
+                    vineflowerDir.deleteRecursively()
+                }
 
                 if (classFiles.isNotEmpty()) {
                     try {
                         setStatus("Vineflower: обработка ${classFiles.size} CLASS…")
 
-                        val vineflowerDir = File(
-                            destination,
-                            "decompiled_vineflower"
-                        )
-
-                        if (vineflowerDir.exists()) {
-                            vineflowerDir.deleteRecursively()
-                        }
-
                         check(
-                            vineflowerDir.mkdirs() ||
-                            vineflowerDir.isDirectory
+                            vineflowerDir.mkdirs() || vineflowerDir.isDirectory
                         ) {
                             "Не удалось создать папку Vineflower"
                         }
@@ -479,23 +476,20 @@ class MainActivity : Activity() {
                         }
 
                         builder.build().decompile()
-
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         vineflowerErrors++
-                        showResult(
-                            "Ошибка Vineflower: ${e.message}"
-                        )
+                        vineflowerErrorMessage = e.stackTraceToString()
                     }
                 }
 
-                val vineflowerCount = File(
-                    destination,
-                    "decompiled_vineflower"
-                ).walkTopDown().count {
-                    it.isFile &&
-                    it.extension.equals("java", true)
+                val vineflowerCount = if (vineflowerDir.exists()) {
+                    vineflowerDir.walkTopDown().count {
+                        it.isFile && it.extension.equals("java", true)
+                    }
+                } else {
+                    0
                 }
-                
+
                 val javaCount = javaDir.walkTopDown()
                     .count { it.isFile && it.extension.equals("java", true) }
 
@@ -506,7 +500,7 @@ class MainActivity : Activity() {
                 setStatus("Обработка завершена")
                 showResult(
                     """
-                    BEBEBE X 3.7
+                    BEBEBE X 4.0
 
                     Исходный файл: $sourceName
 
@@ -515,8 +509,11 @@ class MainActivity : Activity() {
                     Найдено JAR: ${jarFiles.size}
                     Декомпилировано Java: $javaCount
                     Ошибок CFR: $errors
+
                     Java от Vineflower: $vineflowerCount
-Ошибок Vineflower: $vineflowerErrors
+                    Ошибок Vineflower: $vineflowerErrors
+
+                    ${if (vineflowerErrorMessage.isNotBlank()) "ОШИБКА VINEFLOWER:\\n$vineflowerErrorMessage" else ""}
                     """.trimIndent()
                 )
 
@@ -706,7 +703,7 @@ class MainActivity : Activity() {
         val failed = (classes - decompiled).coerceAtLeast(0)
 
         val report = buildString {
-            appendLine("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X 3.7")
+            appendLine("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X 4.0")
             appendLine()
             appendLine("Всего файлов: ${files.size}")
             appendLine("CLASS-файлов: $classes")
@@ -901,7 +898,7 @@ class MainActivity : Activity() {
             type = "application/zip"
             putExtra(
                 Intent.EXTRA_TITLE,
-                "BEBEBE_X_3.7_results.zip"
+                "BEBEBE_X_4.0_results.zip"
             )
         }
 
