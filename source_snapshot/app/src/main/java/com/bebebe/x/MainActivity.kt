@@ -18,11 +18,10 @@ import org.benf.cfr.reader.api.OutputSinkFactory
 import org.benf.cfr.reader.api.SinkReturns
 import org.jetbrains.java.decompiler.api.Decompiler
 import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
-import org.jetbrains.java.decompiler.struct.StructClass
-import org.jetbrains.java.decompiler.util.DataInputFullStream
 import com.strobel.assembler.metadata.ArrayTypeLoader
 import com.strobel.assembler.metadata.CompositeTypeLoader
 import com.strobel.assembler.metadata.JarTypeLoader
+import com.strobel.assembler.metadata.InputTypeLoader
 import java.util.jar.JarFile
 import com.strobel.decompiler.Decompiler as ProcyonDecompiler
 import com.strobel.decompiler.DecompilerSettings
@@ -31,7 +30,7 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
 
-// BEBEBE X 5.0.3: result text can be copied from the main report.
+// BEBEBE X 5.0.5: safer Android type loading for decompiler engines.
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
@@ -495,29 +494,24 @@ class MainActivity : Activity() {
                             "Не удалось создать папку Vineflower"
                         }
 
-                        // Android/Dex не хранит .class ресурс самой StructContext,
-                    // поэтому Vineflower не может получить sentinel через getResourceAsStream().
-                    // Инициализируем sentinel из реального class-файла до создания Builder.
-                    val sentinelField = Class.forName(
-                        "org.jetbrains.java.decompiler.struct.StructContext"
-                    ).getDeclaredField("SENTINEL_CLASS")
-                    sentinelField.isAccessible = true
-                    if (sentinelField.get(null) == null) {
-                        val sentinelBytes = classFiles.first().readBytes()
-                        sentinelField.set(
-                            null,
-                            StructClass.create(DataInputFullStream(sentinelBytes), false)
-                        )
+                        // Use the bundled Java API stubs as a library. Do not construct
+                    // StructClass manually: it requires Vineflower's initialized context.
+                    val androidApiJar = File(cacheDir, "android-api.jar")
+                    if (!androidApiJar.exists()) {
+                        assets.open("android-api.jar").use { input ->
+                            androidApiJar.outputStream().use { output -> input.copyTo(output) }
+                        }
                     }
 
                     val builder = Decompiler.builder()
-                            .inputs(*classFiles.toTypedArray())
-                            .output(DirectoryResultSaver(vineflowerDir))
-                            .option("include-runtime", "0")
+                        .inputs(*classFiles.toTypedArray())
+                        .output(DirectoryResultSaver(vineflowerDir))
+                        .option("include-runtime", "0")
 
-                        if (jarFiles.isNotEmpty()) {
-                            builder.libraries(*jarFiles.toTypedArray())
-                        }
+                    val vineflowerLibraries = mutableListOf<File>()
+                    vineflowerLibraries.add(androidApiJar)
+                    vineflowerLibraries.addAll(jarFiles)
+                    builder.libraries(*vineflowerLibraries.toTypedArray())
 
                         builder.build().decompile()
                     } catch (e: Throwable) {
@@ -572,7 +566,11 @@ class MainActivity : Activity() {
                         jarFiles.forEach { dependencyJar ->
                             runCatching { typeLoaders.add(JarTypeLoader(JarFile(dependencyJar))) }
                         }
-                        procyonSettings.typeLoader = CompositeTypeLoader(*typeLoaders.toTypedArray())
+                        // InputTypeLoader normalizes type names before consulting the
+                        // Android/JAR loaders, as recommended by Procyon's hosting API.
+                        procyonSettings.typeLoader = InputTypeLoader(
+                            CompositeTypeLoader(*typeLoaders.toTypedArray())
+                        )
 
                         val writer = StringWriter()
                         val textOutput = PlainTextOutput(writer)
