@@ -873,7 +873,15 @@ class MainActivity : Activity() {
         }
 
         val classes = files.count { it.extension.equals("class", true) }
-        val javaFiles = files.filter { it.extension.equals("java", true) }
+        val allJavaFiles = files.filter { it.extension.equals("java", true) }
+        val bestJavaDir = File(resultDir!!, "decompiled_best")
+        val javaFiles = if (bestJavaDir.exists()) {
+            bestJavaDir.walkTopDown()
+                .filter { it.isFile && it.extension.equals("java", true) }
+                .toList()
+        } else {
+            allJavaFiles
+        }
         val jars = files.filter { it.extension.equals("jar", true) }
         val xml = files.count { it.extension.equals("xml", true) }
         val json = files.count { it.extension.equals("json", true) }
@@ -925,8 +933,9 @@ class MainActivity : Activity() {
             appendLine()
             appendLine("Всего файлов: ${files.size}")
             appendLine("CLASS-файлов: $classes")
-            appendLine("Java-файлов: $decompiled")
-            appendLine("Успешно декомпилировано (по числу Java): $decompiled")
+            appendLine("Всего Java-вариантов от движков: ${allJavaFiles.size}")
+            appendLine("Файлов в decompiled_best: $decompiled")
+            appendLine("Успешно декомпилировано (оценка): $decompiled")
             appendLine("Без отдельного Java-файла: $failed")
             appendLine("JAR-библиотек: ${jars.size}")
             appendLine("Пакетов Java: ${packages.size}")
