@@ -131,22 +131,25 @@ jobs:
       - name: Build APK
         run: gradle assembleDebug
 
-      - name: Verify decompiler runtime resources in APK
+      - name: Verify packaged Android API archive in APK
         run: |
           python3 - <<'PY'
           import zipfile
           apk = "app/build/outputs/apk/debug/app-debug.apk"
-          required = [
-              "java/lang/Object.class",
-              "java/lang/Class.class",
-              "org/jetbrains/java/decompiler/struct/StructContext.class",
-          ]
           with zipfile.ZipFile(apk) as z:
               names = set(z.namelist())
-          missing = [name for name in required if name not in names]
-          if missing:
-              raise SystemExit("Decompiler class resources missing from APK: " + ", ".join(missing))
-          print("Verified decompiler classloader resources in APK")
+              if "assets/android-api.jar" not in names:
+                  raise SystemExit("assets/android-api.jar missing from APK")
+              with z.open("assets/android-api.jar") as api_file:
+                  data = api_file.read()
+          import io
+          with zipfile.ZipFile(io.BytesIO(data)) as api:
+              api_names = set(api.namelist())
+              required = {"java/lang/Object.class", "java/lang/Class.class"}
+              missing = required - api_names
+              if missing:
+                  raise SystemExit("Android API archive is incomplete: " + ", ".join(sorted(missing)))
+          print("Verified Android API archive is packaged in APK")
           PY
 
       - name: Upload APK
