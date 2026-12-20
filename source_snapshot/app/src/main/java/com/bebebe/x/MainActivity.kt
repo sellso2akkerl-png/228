@@ -112,7 +112,22 @@ class MainActivity : Activity() {
             label("Результаты", 18f, Color.WHITE, true)
         )
 
-        log = label("BEBEBE X 5.0 MAX готов.", 12f, Color.LTGRAY)
+        addButton(content, "Копировать результаты") {
+            val resultText = log.text?.toString().orEmpty()
+            if (resultText.isBlank()) {
+                Toast.makeText(this, "Нет текста для копирования", Toast.LENGTH_SHORT).show()
+            } else {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(
+                    android.content.ClipData.newPlainText("BEBEBE X результаты", resultText)
+                )
+                Toast.makeText(this, "Результаты скопированы", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        log = label("BEBEBE X 5.0 MAX готов.", 12f, Color.LTGRAY).apply {
+            setTextIsSelectable(true)
+        }
         content.addView(log)
 
         page.addView(
