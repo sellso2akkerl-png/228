@@ -1325,6 +1325,43 @@ class MainActivity : Activity() {
                     dependencies before expecting equivalent runtime behavior.
                 """.trimIndent())
 
+                val workflow = File(project, ".github/workflows/build-recovered.yml")
+                workflow.parentFile?.mkdirs()
+                workflow.writeText("""
+                    name: Build recovered Android project
+
+                    on:
+                      workflow_dispatch:
+                      push:
+                        branches: [ main ]
+
+                    jobs:
+                      build:
+                        runs-on: ubuntu-latest
+                        steps:
+                          - uses: actions/checkout@v4
+                          - uses: actions/setup-java@v5
+                            with:
+                              distribution: temurin
+                              java-version: '17'
+                          - uses: android-actions/setup-android@v4
+                          - name: Install Android SDK
+                            run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+                          - uses: gradle/actions/setup-gradle@v4
+                            with:
+                              gradle-version: '8.9'
+                          - name: Compile recovered project
+                            run: gradle assembleDebug --stacktrace
+                          - uses: actions/upload-artifact@v4
+                            if: always()
+                            with:
+                              name: recovered-build-results
+                              path: |
+                                app/build/outputs/apk/**
+                                app/build/reports/**
+                              if-no-files-found: warn
+                """.trimIndent())
+
                 val report = """
                     GRADLE PROJECT GENERATED
 
