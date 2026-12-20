@@ -68,8 +68,73 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Prepare Android-visible class resources for decompilers
+        run: |
+          gradle :app:dependencies --configuration debugRuntimeClasspath
+          python3 - <<'PY'
+          import glob
+          import os
+          import zipfile
+
+          resources = "app/src/main/resources"
+          os.makedirs(resources, exist_ok=True)
+
+          android_jar = os.path.join(
+              os.environ["ANDROID_HOME"], "platforms/android-35/android.jar"
+          )
+          with zipfile.ZipFile(android_jar) as src:
+              names = [
+                  name for name in src.namelist()
+                  if name.startswith(("java/", "javax/")) and name.endswith(".class")
+              ]
+              if "java/lang/Object.class" not in names:
+                  raise SystemExit("Android API archive has no java/lang/Object.class")
+              for name in names:
+                  target = os.path.join(resources, name)
+                  os.makedirs(os.path.dirname(target), exist_ok=True)
+                  with open(target, "wb") as out:
+                      out.write(src.read(name))
+
+          jars = glob.glob(
+              os.path.expanduser(
+                  "~/.gradle/caches/modules-2/files-2.1/org.jetbrains.java.decompiler/"
+                  "vineflower/1.12.0/**/*.jar"
+              ),
+              recursive=True
+          )
+          if not jars:
+              raise SystemExit("Vineflower dependency JAR was not resolved")
+          with zipfile.ZipFile(jars[0]) as src:
+              sentinel = "org/jetbrains/java/decompiler/struct/StructContext.class"
+              data = src.read(sentinel)
+          target = os.path.join(resources, sentinel)
+          os.makedirs(os.path.dirname(target), exist_ok=True)
+          with open(target, "wb") as out:
+              out.write(data)
+
+          print(f"Prepared {len(names)} Java API class resources and Vineflower sentinel")
+          PY
+
       - name: Build APK
         run: gradle assembleDebug
+
+      - name: Verify decompiler runtime resources in APK
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          apk = "app/build/outputs/apk/debug/app-debug.apk"
+          required = [
+              "java/lang/Object.class",
+              "java/lang/Class.class",
+              "org/jetbrains/java/decompiler/struct/StructContext.class",
+          ]
+          with zipfile.ZipFile(apk) as z:
+              names = set(z.namelist())
+          missing = [name for name in required if name not in names]
+          if missing:
+              raise SystemExit("Decompiler class resources missing from APK: " + ", ".join(missing))
+          print("Verified decompiler classloader resources in APK")
+          PY
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
