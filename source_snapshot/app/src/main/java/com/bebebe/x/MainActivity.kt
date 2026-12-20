@@ -26,6 +26,7 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
 
+// BEBEBE X 5.0.3: result text can be copied from the main report.
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
