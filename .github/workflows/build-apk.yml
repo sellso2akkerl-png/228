@@ -36,10 +36,32 @@ jobs:
             cp -r source_snapshot/. .
           fi
 
-      - name: Bundle Android API classes for Procyon
+      - name: Bundle compact Java API classes for decompilers
         run: |
           mkdir -p app/src/main/assets
-          cp "$ANDROID_HOME/platforms/android-35/android.jar" app/src/main/assets/android-api.jar
+          python3 - <<'PY'
+          import os
+          import zipfile
+
+          source = os.path.join(os.environ["ANDROID_HOME"], "platforms/android-35/android.jar")
+          target = "app/src/main/assets/android-api.jar"
+          prefixes = ("java/", "javax/")
+          count = 0
+
+          with zipfile.ZipFile(source, "r") as src, zipfile.ZipFile(
+              target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+          ) as dst:
+              for item in src.infolist():
+                  if item.filename.startswith(prefixes) and not item.is_dir():
+                      dst.writestr(item, src.read(item.filename))
+                      count += 1
+
+          with zipfile.ZipFile(target, "r") as check:
+              if "java/lang/Object.class" not in check.namelist():
+                  raise SystemExit("java.lang.Object missing from compact Android API archive")
+
+          print(f"Bundled {count} Java API classes; archive size: {os.path.getsize(target)} bytes")
+          PY
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
