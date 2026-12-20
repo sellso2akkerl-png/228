@@ -446,7 +446,56 @@ class MainActivity : Activity() {
                         showResult("Ошибка CFR: ${e.message}")
                     }
                 }
+          
+                // Второй движок: Vineflower
+                var vineflowerErrors = 0
 
+                if (classFiles.isNotEmpty()) {
+                    try {
+                        setStatus("Vineflower: обработка ${classFiles.size} CLASS…")
+
+                        val vineflowerDir = File(
+                            destination,
+                            "decompiled_vineflower"
+                        )
+
+                        if (vineflowerDir.exists()) {
+                            vineflowerDir.deleteRecursively()
+                        }
+
+                        check(
+                            vineflowerDir.mkdirs() ||
+                            vineflowerDir.isDirectory
+                        ) {
+                            "Не удалось создать папку Vineflower"
+                        }
+
+                        val builder = Decompiler.builder()
+                            .inputs(*classFiles.toTypedArray())
+                            .output(DirectoryResultSaver(vineflowerDir))
+
+                        if (jarFiles.isNotEmpty()) {
+                            builder.libraries(*jarFiles.toTypedArray())
+                        }
+
+                        builder.build().decompile()
+
+                    } catch (e: Exception) {
+                        vineflowerErrors++
+                        showResult(
+                            "Ошибка Vineflower: ${e.message}"
+                        )
+                    }
+                }
+
+                val vineflowerCount = File(
+                    destination,
+                    "decompiled_vineflower"
+                ).walkTopDown().count {
+                    it.isFile &&
+                    it.extension.equals("java", true)
+                }
+                
                 val javaCount = javaDir.walkTopDown()
                     .count { it.isFile && it.extension.equals("java", true) }
 
