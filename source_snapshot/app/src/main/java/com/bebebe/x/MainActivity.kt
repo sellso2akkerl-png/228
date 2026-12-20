@@ -18,6 +18,7 @@ import org.benf.cfr.reader.api.OutputSinkFactory
 import org.benf.cfr.reader.api.SinkReturns
 import org.jetbrains.java.decompiler.api.Decompiler
 import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
+import com.strobel.assembler.metadata.ArrayTypeLoader
 import com.strobel.decompiler.Decompiler as ProcyonDecompiler
 import com.strobel.decompiler.DecompilerSettings
 import com.strobel.decompiler.PlainTextOutput
@@ -509,7 +510,6 @@ class MainActivity : Activity() {
                     "Не удалось создать папку Procyon"
                 }
 
-                val procyonSettings = DecompilerSettings.javaDefaults()
                 val procyonErrorDetails = StringBuilder()
 
                 classFiles.forEachIndexed { index, classFile ->
@@ -518,10 +518,18 @@ class MainActivity : Activity() {
                             setStatus("Procyon: ${index + 1}/${classFiles.size} CLASS…")
                         }
 
+                        // Android не предоставляет стандартный JDK ClasspathTypeLoader
+                        // (он зависит от sun.misc.URLClassPath). Загружаем целевой CLASS
+                        // напрямую из байтов, не создавая InputTypeLoader по умолчанию.
+                        val classBytes = classFile.readBytes()
+                        val internalName = ClassReader(classBytes).className
+                        val procyonSettings = DecompilerSettings.javaDefaults()
+                        procyonSettings.typeLoader = ArrayTypeLoader(classBytes)
+
                         val writer = StringWriter()
                         val textOutput = PlainTextOutput(writer)
                         ProcyonDecompiler.decompile(
-                            classFile.absolutePath,
+                            internalName,
                             textOutput,
                             procyonSettings
                         )
