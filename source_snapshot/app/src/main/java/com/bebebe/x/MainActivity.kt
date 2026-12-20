@@ -44,7 +44,7 @@ class MainActivity : Activity() {
             setBackgroundColor(dark)
         }
 
-        page.addView(label("BEBEBE X 3.6", 29f, purple, true))
+        page.addView(label("BEBEBE X 3.7", 29f, purple, true))
         page.addView(label("ULTIMATE ANALYZER", 14f, Color.WHITE))
 
         val scroll = ScrollView(this)
@@ -103,7 +103,7 @@ class MainActivity : Activity() {
             label("Результаты", 18f, Color.WHITE, true)
         )
 
-        log = label("BEBEBE X 3.6 готов.", 12f, Color.LTGRAY)
+        log = label("BEBEBE X 3.7 готов.", 12f, Color.LTGRAY)
         content.addView(log)
 
         page.addView(
@@ -363,15 +363,40 @@ class MainActivity : Activity() {
                                                 val className = item.getClassName()
                                                     ?: "Unknown_${System.nanoTime()}"
 
-                                                // Пакетное имя CFR превращаем в путь папок.
-                                                val relativeJavaPath = className
+                                                // Берём package непосредственно из Java-кода CFR.
+                                                val packageName = Regex(
+                                                    """(?m)^\s*package\s+([A-Za-z0-9_$.]+)\s*;"""
+                                                ).find(javaCode)?.groupValues?.get(1)
+
+                                                val simpleName = className
                                                     .replace('\\', '/')
-                                                    .replace('.', '/')
-                                                    .trim('/')
-                                                    .let {
-                                                        if (it.endsWith(".java")) it
-                                                        else "$it.java"
+                                                    .substringAfterLast('/')
+                                                    .substringAfterLast('.')
+                                                    .removeSuffix(".java")
+                                                    .replace(Regex("[^A-Za-z0-9_$]"), "_")
+                                                    .ifBlank { "Unknown_${System.nanoTime()}" }
+
+                                                val packagePath = packageName
+                                                    ?.split('.')
+                                                    ?.filter { it.isNotBlank() }
+                                                    ?.joinToString("/") { part ->
+                                                        part.replace(
+                                                            Regex("[^A-Za-z0-9_$]"),
+                                                            "_"
+                                                        )
                                                     }
+                                                    ?: className
+                                                        .replace('\\', '/')
+                                                        .substringBeforeLast('/', "")
+                                                        .replace('.', '/')
+                                                        .trim('/')
+
+                                                val relativeJavaPath = listOf(
+                                                    packagePath,
+                                                    "$simpleName.java"
+                                                )
+                                                    .filter { it.isNotBlank() }
+                                                    .joinToString("/")
 
                                                 val output = File(javaDir, relativeJavaPath)
 
@@ -388,6 +413,10 @@ class MainActivity : Activity() {
 
                                                 synchronized(this@MainActivity) {
                                                     decompiled++
+                                                }
+                                            } else {
+                                                synchronized(this@MainActivity) {
+                                                    errors++
                                                 }
                                             }
                                         } catch (_: Exception) {
@@ -426,7 +455,7 @@ class MainActivity : Activity() {
                 setStatus("Обработка завершена")
                 showResult(
                     """
-                    BEBEBE X 3.6
+                    BEBEBE X 3.7
 
                     Исходный файл: $sourceName
 
@@ -575,42 +604,90 @@ class MainActivity : Activity() {
             return
         }
 
-        val classes = files.count {
-            it.extension.equals("class", true)
+        val classes = files.count { it.extension.equals("class", true) }
+        val javaFiles = files.filter { it.extension.equals("java", true) }
+        val jars = files.filter { it.extension.equals("jar", true) }
+        val xml = files.count { it.extension.equals("xml", true) }
+        val json = files.count { it.extension.equals("json", true) }
+
+        val resourceExtensions = setOf(
+            "png", "jpg", "jpeg", "webp", "gif", "bmp",
+            "webm", "mp3", "ogg", "wav", "ttf", "otf",
+            "properties", "txt", "html", "css", "smali",
+            "dex", "so", "arsc"
+        )
+        val resources = files.count {
+            it.extension.lowercase() in resourceExtensions
         }
 
-        val java = files.count {
-            it.extension.equals("java", true)
-        }
+        val packageRegex = Regex(
+            """(?m)^\s*package\s+([A-Za-z0-9_$.]+)\s*;"""
+        )
+        val methodRegex = Regex(
+            """(?m)^\s*(?:(?:public|protected|private|static|final|abstract|synchronized|native|default|strictfp)\s+)*(?:<[^>\n]+>\s*)?[\w.$\[\]<>?, ]+\s+\w+\s*\([^;\n]*\)\s*(?:throws\s+[\w., ]+)?\s*\{"""
+        )
+        val fieldRegex = Regex(
+            """(?m)^\s*(?:(?:public|protected|private|static|final|transient|volatile)\s+)+[\w.$\[\]<>?, ]+\s+\w+\s*(?:=|;)"""
+        )
 
-        val jars = files.count {
-            it.extension.equals("jar", true)
-        }
+        var methodCount = 0
+        var fieldCount = 0
+        val packages = sortedSetOf<String>()
 
-        val xml = files.count {
-            it.extension.equals("xml", true)
-        }
-
-        val json = files.count {
-            it.extension.equals("json", true)
+        javaFiles.forEach { file ->
+            try {
+                if (file.length() <= 5_000_000L) {
+                    val code = file.readText(Charsets.UTF_8)
+                    methodCount += methodRegex.findAll(code).count()
+                    fieldCount += fieldRegex.findAll(code).count()
+                    packageRegex.find(code)?.groupValues?.getOrNull(1)?.let {
+                        packages.add(it)
+                    }
+                }
+            } catch (_: Exception) {
+            }
         }
 
         val totalBytes = files.sumOf { it.length() }
+        val decompiled = javaFiles.size
+        val failed = (classes - decompiled).coerceAtLeast(0)
 
-        showResult(
-            """
-            РАСШИРЕННАЯ СТАТИСТИКА
+        val report = buildString {
+            appendLine("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X 3.7")
+            appendLine()
+            appendLine("Всего файлов: ${files.size}")
+            appendLine("CLASS-файлов: $classes")
+            appendLine("Java-файлов: $decompiled")
+            appendLine("Успешно декомпилировано (по числу Java): $decompiled")
+            appendLine("Без отдельного Java-файла: $failed")
+            appendLine("JAR-библиотек: ${jars.size}")
+            appendLine("Пакетов Java: ${packages.size}")
+            appendLine("Методов (оценка по Java-коду): $methodCount")
+            appendLine("Полей (оценка по Java-коду): $fieldCount")
+            appendLine("XML: $xml")
+            appendLine("JSON: $json")
+            appendLine("Других ресурсов: $resources")
+            appendLine()
+            appendLine("Общий размер: ${totalBytes / 1024 / 1024} МБ")
+            appendLine()
+            appendLine("ПАКЕТЫ:")
+            packages.take(200).forEach { appendLine(it) }
+            if (packages.size > 200) {
+                appendLine("... и ещё ${packages.size - 200}")
+            }
+            appendLine()
+            appendLine("БИБЛИОТЕКИ:")
+            jars.take(100).forEach {
+                appendLine(it.relativeTo(resultDir!!).path)
+            }
+        }
 
-            Всего файлов: ${files.size}
-            CLASS: $classes
-            JAVA: $java
-            JAR: $jars
-            XML: $xml
-            JSON: $json
+        try {
+            File(resultDir!!, "statistics_report.txt").writeText(report)
+        } catch (_: Exception) {
+        }
 
-            Общий размер: ${totalBytes / 1024 / 1024} МБ
-            """.trimIndent()
-        )
+        showResult(report)
     }
 
     private fun analyzeDependencies() {
@@ -771,7 +848,7 @@ class MainActivity : Activity() {
             type = "application/zip"
             putExtra(
                 Intent.EXTRA_TITLE,
-                "BEBEBE_X_3.6_results.zip"
+                "BEBEBE_X_3.7_results.zip"
             )
         }
 
