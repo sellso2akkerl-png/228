@@ -70,7 +70,20 @@ jobs:
 
       - name: Prepare Android-visible class resources for decompilers
         run: |
-          gradle :app:dependencies --configuration debugRuntimeClasspath
+          cat > /tmp/resolve-decompiler.init.gradle <<'GRADLE'
+          allprojects {
+              afterEvaluate {
+                  if (path == ':app') {
+                      tasks.register('resolveDecompilerRuntimeForWorkflow') {
+                          doLast {
+                              configurations.getByName('debugRuntimeClasspath').resolve()
+                          }
+                      }
+                  }
+              }
+          }
+          GRADLE
+          gradle -I /tmp/resolve-decompiler.init.gradle :app:resolveDecompilerRuntimeForWorkflow
           python3 - <<'PY'
           import glob
           import os
