@@ -29,7 +29,7 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
 
-// BEBEBE X 5.0.5: safer Android type loading for decompiler engines.
+// BEBEBE X 5.0.8: Android classloader resource bridge for Vineflower and Procyon.
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
@@ -509,7 +509,7 @@ class MainActivity : Activity() {
                     val builder = Decompiler.builder()
                         .inputs(*classFiles.toTypedArray())
                         .output(DirectoryResultSaver(vineflowerDir))
-                        .option("include-runtime", "0")
+                        .option("include-runtime", androidApiJar.absolutePath)
 
                     val vineflowerLibraries = mutableListOf<File>()
                     vineflowerLibraries.add(androidApiJar)
