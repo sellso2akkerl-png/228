@@ -18,6 +18,12 @@ import org.benf.cfr.reader.api.OutputSinkFactory
 import org.benf.cfr.reader.api.SinkReturns
 import org.jetbrains.java.decompiler.api.Decompiler
 import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
+import com.strobel.decompiler.Decompiler as ProcyonDecompiler
+import com.strobel.decompiler.DecompilerSettings
+import com.strobel.decompiler.PlainTextOutput
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.tree.ClassNode
 
 class MainActivity : Activity() {
 
@@ -46,7 +52,7 @@ class MainActivity : Activity() {
             setBackgroundColor(dark)
         }
 
-        page.addView(label("BEBEBE X 4.0", 29f, purple, true))
+        page.addView(label("BEBEBE X 5.0 MAX", 29f, purple, true))
         page.addView(label("ULTIMATE ANALYZER", 14f, Color.WHITE))
 
         val scroll = ScrollView(this)
@@ -105,7 +111,7 @@ class MainActivity : Activity() {
             label("Результаты", 18f, Color.WHITE, true)
         )
 
-        log = label("BEBEBE X 4.0 готов.", 12f, Color.LTGRAY)
+        log = label("BEBEBE X 5.0 MAX готов.", 12f, Color.LTGRAY)
         content.addView(log)
 
         page.addView(
@@ -491,6 +497,203 @@ class MainActivity : Activity() {
                     0
                 }
 
+                // Третий движок: Procyon. Каждый CLASS обрабатывается отдельно.
+                var procyonCount = 0
+                var procyonErrors = 0
+                val procyonDir = File(destination, "decompiled_procyon")
+
+                if (procyonDir.exists()) {
+                    procyonDir.deleteRecursively()
+                }
+                check(procyonDir.mkdirs() || procyonDir.isDirectory) {
+                    "Не удалось создать папку Procyon"
+                }
+
+                val procyonSettings = DecompilerSettings.javaDefaults()
+
+                classFiles.forEachIndexed { index, classFile ->
+                    try {
+                        if (index % 25 == 0) {
+                            setStatus("Procyon: \${index + 1}/\${classFiles.size} CLASS…")
+                        }
+
+                        val writer = StringWriter()
+                        val textOutput = PlainTextOutput(writer)
+                        ProcyonDecompiler.decompile(
+                            classFile.absolutePath,
+                            textOutput,
+                            procyonSettings
+                        )
+                        val javaCode = writer.toString()
+
+                        if (javaCode.isNotBlank()) {
+                            val packageName = Regex(
+                                """(?m)^\s*package\s+([A-Za-z0-9_$.]+)\s*;"""
+                            ).find(javaCode)?.groupValues?.get(1)
+
+                            val fallbackPackage = classFile.parentFile
+                                ?.relativeTo(destination)
+                                ?.path
+                                ?.replace(File.separatorChar, '/')
+                                ?.replace('/', '.')
+
+                            val packagePath = (packageName ?: fallbackPackage)
+                                ?.split('.')
+                                ?.filter { it.isNotBlank() && it != "." }
+                                ?.joinToString("/") { part ->
+                                    part.replace(Regex("[^A-Za-z0-9_$]"), "_")
+                                }
+                                .orEmpty()
+
+                            val simpleName = classFile.nameWithoutExtension
+                                .replace(Regex("[^A-Za-z0-9_$]"), "_")
+                                .ifBlank { "Unknown_\${index}" }
+
+                            val relativePath = listOf(
+                                packagePath,
+                                "$simpleName.java"
+                            ).filter { it.isNotBlank() }.joinToString("/")
+
+                            val output = File(procyonDir, relativePath)
+                            check(
+                                output.canonicalPath.startsWith(
+                                    procyonDir.canonicalPath + File.separator
+                                )
+                            ) {
+                                "Недопустимый путь результата Procyon"
+                            }
+                            output.parentFile?.mkdirs()
+                            output.writeText(javaCode)
+                            procyonCount++
+                        } else {
+                            procyonErrors++
+                        }
+                    } catch (_: Throwable) {
+                        procyonErrors++
+                    }
+                }
+
+                // ASM: проверка структуры каждого class-файла без исполнения кода.
+                var asmOk = 0
+                var asmErrors = 0
+                val asmReport = File(destination, "asm_analysis.csv")
+                asmReport.bufferedWriter().use { out ->
+                    out.appendLine("file,class_name,major_version,access,super_name,interfaces,fields,methods,status")
+                    classFiles.forEach { classFile ->
+                        val relative = classFile.relativeTo(destination).path
+                            .replace(",", "_")
+                        try {
+                            val node = ClassNode(Opcodes.ASM9)
+                            ClassReader(classFile.readBytes()).accept(node, 0)
+                            val row = listOf(
+                                relative,
+                                node.name ?: "",
+                                (node.version and 0xFFFF).toString(),
+                                node.access.toString(),
+                                node.superName ?: "",
+                                node.interfaces?.joinToString("|") ?: "",
+                                node.fields?.size?.toString() ?: "0",
+                                node.methods?.size?.toString() ?: "0",
+                                "OK"
+                            ).joinToString(",") { value ->
+                                "\"" + value.replace("\"", "\"\"") + "\""
+                            }
+                            out.appendLine(row)
+                            asmOk++
+                        } catch (e: Throwable) {
+                            val row = listOf(
+                                relative,
+                                "",
+                                "",
+                                "",
+                                "",
+                                "",
+                                "",
+                                "",
+                                "ERROR: \${e.javaClass.simpleName}"
+                            ).joinToString(",") { value ->
+                                "\"" + value.replace("\"", "\"\"") + "\""
+                            }
+                            out.appendLine(row)
+                            asmErrors++
+                        }
+                    }
+                }
+
+                // Сопоставление результатов трёх декомпиляторов.
+                // Все исходные варианты сохраняются; decompiled_best содержит выбор эвристики.
+                val bestDir = File(destination, "decompiled_best")
+                if (bestDir.exists()) bestDir.deleteRecursively()
+                check(bestDir.mkdirs() || bestDir.isDirectory)
+
+                fun javaMap(root: File): Map<String, File> {
+                    if (!root.exists()) return emptyMap()
+                    return root.walkTopDown()
+                        .filter { it.isFile && it.extension.equals("java", true) }
+                        .associateBy { it.relativeTo(root).path.replace(File.separatorChar, '/') }
+                }
+
+                fun qualityScore(file: File): Int {
+                    val source = file.readText(Charsets.UTF_8)
+                    val nonEmptyLines = source.lineSequence().count { it.isNotBlank() }
+                    val typeDeclarations = Regex("""\b(class|interface|enum|record)\b""")
+                        .findAll(source).count()
+                    val warningCount = Regex(
+                        """(?i)(decompilation failed|could not load|error decompiling|unsupported feature)"""
+                    ).findAll(source).count()
+                    return nonEmptyLines +
+                        (source.length / 80).coerceAtMost(2000) +
+                        typeDeclarations * 25 -
+                        warningCount * 250
+                }
+
+                val cfrMap = javaMap(javaDir)
+                val vineflowerMap = javaMap(vineflowerDir)
+                val procyonMap = javaMap(procyonDir)
+                val allJavaPaths = (cfrMap.keys + vineflowerMap.keys + procyonMap.keys).toSortedSet()
+                var bestCount = 0
+                var comparisonRows = 0
+
+                val comparisonReport = File(destination, "engine_comparison.csv")
+                comparisonReport.bufferedWriter().use { out ->
+                    out.appendLine("java_path,cfr_score,vineflower_score,procyon_score,selected_engine")
+                    allJavaPaths.forEach { relative ->
+                        val candidates = listOf(
+                            "CFR" to cfrMap[relative],
+                            "Vineflower" to vineflowerMap[relative],
+                            "Procyon" to procyonMap[relative]
+                        ).mapNotNull { (engine, file) ->
+                            file?.let {
+                                try {
+                                    Triple(engine, it, qualityScore(it))
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                            }
+                        }
+
+                        if (candidates.isNotEmpty()) {
+                            val winner = candidates.maxByOrNull { it.third }!!
+                            val output = File(bestDir, relative)
+                            output.parentFile?.mkdirs()
+                            winner.second.copyTo(output, overwrite = true)
+                            bestCount++
+
+                            val row = listOf(
+                                relative,
+                                cfrMap[relative]?.let { runCatching { qualityScore(it) }.getOrNull()?.toString() } ?: "",
+                                vineflowerMap[relative]?.let { runCatching { qualityScore(it) }.getOrNull()?.toString() } ?: "",
+                                procyonMap[relative]?.let { runCatching { qualityScore(it) }.getOrNull()?.toString() } ?: "",
+                                winner.first
+                            ).joinToString(",") { value ->
+                                "\"" + value.replace("\"", "\"\"") + "\""
+                            }
+                            out.appendLine(row)
+                            comparisonRows++
+                        }
+                    }
+                }
+
                 val javaCount = javaDir.walkTopDown()
                     .count { it.isFile && it.extension.equals("java", true) }
 
@@ -501,7 +704,7 @@ class MainActivity : Activity() {
                 setStatus("Обработка завершена")
                 showResult(
                     """
-                    BEBEBE X 4.0
+                    BEBEBE X 5.0 MAX
 
                     Исходный файл: $sourceName
 
@@ -513,6 +716,20 @@ class MainActivity : Activity() {
 
                     Java от Vineflower: $vineflowerCount
                     Ошибок Vineflower: $vineflowerErrors
+                    Java от Procyon: $procyonCount
+                    Ошибок Procyon: $procyonErrors
+
+                    ASM: проверено $asmOk, ошибок $asmErrors
+                    Лучших Java-файлов: $bestCount
+                    Сравнено результатов: $comparisonRows
+
+                    Результаты движков:
+                    decompiled/ — CFR
+                    decompiled_vineflower/ — Vineflower
+                    decompiled_procyon/ — Procyon
+                    decompiled_best/ — автоматический выбор
+                    engine_comparison.csv — оценка вариантов
+                    asm_analysis.csv — анализ байткода
 
                     ${if (vineflowerErrorMessage.isNotBlank()) "ОШИБКА VINEFLOWER:\\n$vineflowerErrorMessage" else ""}
                     """.trimIndent()
@@ -704,7 +921,7 @@ class MainActivity : Activity() {
         val failed = (classes - decompiled).coerceAtLeast(0)
 
         val report = buildString {
-            appendLine("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X 4.0")
+            appendLine("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X 5.0 MAX")
             appendLine()
             appendLine("Всего файлов: ${files.size}")
             appendLine("CLASS-файлов: $classes")
@@ -899,7 +1116,7 @@ class MainActivity : Activity() {
             type = "application/zip"
             putExtra(
                 Intent.EXTRA_TITLE,
-                "BEBEBE_X_4.0_results.zip"
+                "BEBEBE_X_5.0_MAX_results.zip"
             )
         }
 
