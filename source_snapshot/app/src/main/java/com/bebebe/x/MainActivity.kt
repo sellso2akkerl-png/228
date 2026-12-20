@@ -565,8 +565,7 @@ class MainActivity : Activity() {
                             runCatching { typeLoaders.add(JarTypeLoader(JarFile(dependencyJar))) }
                         }
                         // Android/JAR loaders, as recommended by Procyon's hosting API.
-                            CompositeTypeLoader(*typeLoaders.toTypedArray())
-                        )
+                        procyonSettings.typeLoader = CompositeTypeLoader(*typeLoaders.toTypedArray())
 
                         val writer = StringWriter()
                         val textOutput = PlainTextOutput(writer)
