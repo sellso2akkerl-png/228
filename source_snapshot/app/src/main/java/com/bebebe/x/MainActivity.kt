@@ -1,3 +1,4 @@
+
 package com.bebebe.x
 
 import android.app.Activity
@@ -9,6 +10,7 @@ import android.widget.*
 import android.graphics.Color
 import android.provider.OpenableColumns
 import java.io.*
+import java.util.Collections
 import java.util.zip.*
 import org.benf.cfr.reader.api.CfrDriver
 import org.benf.cfr.reader.api.OutputSinkFactory
@@ -40,7 +42,7 @@ class MainActivity : Activity() {
             setBackgroundColor(dark)
         }
 
-        page.addView(label("BEBEBE X 3.2", 30f, purple, true))
+        page.addView(label("BEBEBE X 3.3", 30f, purple, true))
         page.addView(label("Java Decompiler • Archive Analyzer", 14f, Color.WHITE))
 
         val pick = Button(this).apply {
@@ -136,22 +138,23 @@ class MainActivity : Activity() {
                 val name = queryName(uri) ?: "input.jar"
                 sourceName = name.substringBeforeLast('.', name)
 
-                val base = File(cacheDir, "bebebe_output")
+                // Постоянная папка приложения вместо cacheDir.
+                val base = File(filesDir, "bebebe_output")
 
                 if (base.exists()) {
                     check(base.deleteRecursively()) {
-                        "Не удалось очистить папку"
+                        "Не удалось очистить папку результатов"
                     }
                 }
 
                 check(base.mkdirs() || base.isDirectory) {
-                    "Не удалось создать папку"
+                    "Не удалось создать папку результатов"
                 }
 
                 val javaDir = File(base, "decompiled")
 
                 check(javaDir.mkdirs() || javaDir.isDirectory) {
-                    "Не удалось создать decompiled"
+                    "Не удалось создать папку decompiled"
                 }
 
                 var count = 0
@@ -236,8 +239,13 @@ class MainActivity : Activity() {
                     }
                     .toList()
 
-                val errors = mutableListOf<String>()
-                val javaFiles = linkedSetOf<String>()
+                val errors = Collections.synchronizedList(
+                    mutableListOf<String>()
+                )
+
+                val javaFiles = Collections.synchronizedSet(
+                    linkedSetOf<String>()
+                )
 
                 if (classFiles.isNotEmpty()) {
 
@@ -328,7 +336,10 @@ class MainActivity : Activity() {
                                             }
 
                                             outputFile.writeText(code)
-                                            javaFiles.add(relative)
+
+                                            synchronized(javaFiles) {
+                                                javaFiles.add(relative)
+                                            }
 
                                         } catch (e: Exception) {
                                             errors.add(
@@ -345,9 +356,10 @@ class MainActivity : Activity() {
                                 if (
                                     sinkType == OutputSinkFactory.SinkType.EXCEPTION
                                 ) {
-                                    synchronized(errors) {
-                                        errors.add(value.toString())
-                                    }
+                                    errors.add(
+                                        value?.toString()
+                                            ?: "CFR вернул пустую ошибку"
+                                    )
                                 }
                             }
                         }
@@ -374,26 +386,41 @@ class MainActivity : Activity() {
                     }
                 }
 
-                val decompiled = javaFiles.size
+                val decompiled = synchronized(javaFiles) {
+                    javaFiles.size
+                }
+
+                val errorSnapshot = synchronized(errors) {
+                    errors.toList()
+                }
 
                 val report = buildString {
-                    appendLine("BEBEBE X 3.2")
+                    appendLine("BEBEBE X 3.3")
                     appendLine("Файл: $name")
                     appendLine("Извлечено файлов: $count")
                     appendLine("Найдено CLASS: $classCount")
                     appendLine("Декомпилировано: $decompiled")
-                    appendLine("Java-файлов сохранено: ${javaFiles.size}")
-                    appendLine("Ошибок: ${errors.size}")
+                    appendLine("Java-файлов сохранено: $decompiled")
+                    appendLine("Ошибок: ${errorSnapshot.size}")
                     appendLine("Размер: $bytes байт")
                     appendLine()
                     appendLine("Исходники находятся в decompiled/")
                     appendLine()
-                    errors.take(300).forEach {
+                    errorSnapshot.take(300).forEach {
                         appendLine(it)
                     }
                 }
 
                 File(base, "BEBEBE_ANALYSIS.txt").writeText(report)
+
+                // Проверяем, что результаты действительно записаны.
+                val savedFiles = base.walkTopDown()
+                    .filter { it.isFile }
+                    .toList()
+
+                check(savedFiles.isNotEmpty()) {
+                    "Папка результатов пуста"
+                }
 
                 resultDir = base
 
@@ -441,6 +468,11 @@ class MainActivity : Activity() {
     }
 
     private fun createExport() {
+        if (resultDir?.isDirectory != true) {
+            status.text = "Нет папки с результатами. Сначала обработай архив."
+            return
+        }
+
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/zip"
@@ -454,39 +486,64 @@ class MainActivity : Activity() {
     }
 
     private fun writeExport(uri: Uri) {
-        val dir = resultDir ?: return
+        val dir = resultDir
 
-        status.text = "Создание ZIP…"
+        if (dir == null || !dir.isDirectory) {
+            status.text = "Папка результатов не найдена"
+            return
+        }
+
+        status.text = "Подготовка ZIP…"
 
         Thread {
             try {
-                contentResolver.openOutputStream(uri).use { raw ->
-                    requireNotNull(raw) {
-                        "Не удалось создать файл"
-                    }
+                val files = dir.walkTopDown()
+                    .filter { it.isFile }
+                    .toList()
 
-                    ZipOutputStream(BufferedOutputStream(raw)).use { zip ->
-                        dir.walkTopDown()
-                            .filter { it.isFile }
-                            .forEach { file ->
+                require(files.isNotEmpty()) {
+                    "Папка результатов пуста: ${dir.absolutePath}"
+                }
 
-                                val relative =
-                                    file.relativeTo(dir)
-                                        .invariantSeparatorsPath
+                var entriesWritten = 0
+                var totalBytes = 0L
 
-                                zip.putNextEntry(ZipEntry(relative))
+                val raw = contentResolver.openOutputStream(uri, "wt")
+                    ?: error("Не удалось открыть файл для записи")
 
-                                file.inputStream().use {
-                                    it.copyTo(zip)
-                                }
+                ZipOutputStream(BufferedOutputStream(raw)).use { zip ->
 
-                                zip.closeEntry()
+                    files.forEach { file ->
+
+                        val relative = file.relativeTo(dir)
+                            .invariantSeparatorsPath
+
+                        zip.putNextEntry(ZipEntry(relative))
+
+                        file.inputStream().use { input ->
+                            val buffer = ByteArray(8192)
+
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+
+                                zip.write(buffer, 0, n)
+                                totalBytes += n
                             }
+                        }
+
+                        zip.closeEntry()
+                        entriesWritten++
                     }
                 }
 
+                check(entriesWritten > 0) {
+                    "В ZIP не добавлено ни одного файла"
+                }
+
                 runOnUiThread {
-                    status.text = "ZIP успешно сохранён"
+                    status.text =
+                        "ZIP готов: $entriesWritten файлов, $totalBytes байт"
                 }
 
             } catch (e: Exception) {
