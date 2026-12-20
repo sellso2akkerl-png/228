@@ -1,4 +1,3 @@
-
 package com.bebebe.x
 
 import android.app.AlertDialog
@@ -45,7 +44,7 @@ class MainActivity : Activity() {
             setBackgroundColor(dark)
         }
 
-        page.addView(label("BEBEBE X 3.5", 29f, purple, true))
+        page.addView(label("BEBEBE X 3.6", 29f, purple, true))
         page.addView(label("ULTIMATE ANALYZER", 14f, Color.WHITE))
 
         val scroll = ScrollView(this)
@@ -104,8 +103,7 @@ class MainActivity : Activity() {
             label("Результаты", 18f, Color.WHITE, true)
         )
 
-        log = label("BEBEBE X 3.5 готов.", 12f, Color.LTGRAY)
-
+        log = label("BEBEBE X 3.6 готов.", 12f, Color.LTGRAY)
         content.addView(log)
 
         page.addView(
@@ -295,7 +293,7 @@ class MainActivity : Activity() {
 
         return count
     }
-    
+
     private fun processArchive(uri: Uri) {
         Thread {
             try {
@@ -365,17 +363,29 @@ class MainActivity : Activity() {
                                                 val className = item.getClassName()
                                                     ?: "Unknown_${System.nanoTime()}"
 
-                                                val safeName = className
-                                                    .replace('.', '_')
-                                                    .replace('/', '_')
-                                                    .replace('\\', '_')
+                                                // Пакетное имя CFR превращаем в путь папок.
+                                                val relativeJavaPath = className
+                                                    .replace('\\', '/')
+                                                    .replace('.', '/')
+                                                    .trim('/')
+                                                    .let {
+                                                        if (it.endsWith(".java")) it
+                                                        else "$it.java"
+                                                    }
 
-                                                val output = File(
-                                                    javaDir,
-                                                    "$safeName.java"
-                                                )
+                                                val output = File(javaDir, relativeJavaPath)
 
+                                                check(
+                                                    output.canonicalPath.startsWith(
+                                                        javaDir.canonicalPath + File.separator
+                                                    )
+                                                ) {
+                                                    "Недопустимый путь Java-класса"
+                                                }
+
+                                                output.parentFile?.mkdirs()
                                                 output.writeText(javaCode)
+
                                                 synchronized(this@MainActivity) {
                                                     decompiled++
                                                 }
@@ -407,15 +417,16 @@ class MainActivity : Activity() {
                 }
 
                 val javaCount = javaDir.walkTopDown()
-                    .count { it.isFile && it.extension == "java" }
-            runOnUiThread {
-                exportButton.isEnabled = true
-            }
+                    .count { it.isFile && it.extension.equals("java", true) }
+
+                runOnUiThread {
+                    exportButton.isEnabled = true
+                }
 
                 setStatus("Обработка завершена")
                 showResult(
                     """
-                    BEBEBE X 3.5
+                    BEBEBE X 3.6
 
                     Исходный файл: $sourceName
 
@@ -614,7 +625,6 @@ class MainActivity : Activity() {
         }
 
         val packages = classes.mapNotNull {
-            val relative = it.relativeTo(resultDir!!).path
             val parent = it.parentFile?.relativeTo(resultDir!!)?.path
             parent?.replace('/', '.')?.replace('\\', '.')
         }.distinct().sorted()
@@ -644,7 +654,7 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
         }
     }
-    
+
     private fun processCompareFirst(uri: Uri) {
         Thread {
             try {
@@ -706,8 +716,8 @@ class MainActivity : Activity() {
         val changed = common.filter { path ->
             firstFiles[path]!!.length() != secondFiles[path]!!.length() ||
             !MessageDigest.isEqual(
-                firstFiles[path]!!.readBytes().sha256(),
-                secondFiles[path]!!.readBytes().sha256()
+                sha256(firstFiles[path]!!),
+                sha256(secondFiles[path]!!)
             )
         }
 
@@ -737,8 +747,17 @@ class MainActivity : Activity() {
         showResult(report)
     }
 
-    private fun ByteArray.sha256(): ByteArray {
-        return MessageDigest.getInstance("SHA-256").digest(this)
+    private fun sha256(file: File): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest()
     }
 
     private fun createExport() {
@@ -752,7 +771,7 @@ class MainActivity : Activity() {
             type = "application/zip"
             putExtra(
                 Intent.EXTRA_TITLE,
-                "BEBEBE_X_3.5_results.zip"
+                "BEBEBE_X_3.6_results.zip"
             )
         }
 
