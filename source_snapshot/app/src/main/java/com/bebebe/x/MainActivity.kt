@@ -515,6 +515,8 @@ class MainActivity : Activity() {
                     Найдено JAR: ${jarFiles.size}
                     Декомпилировано Java: $javaCount
                     Ошибок CFR: $errors
+                    Java от Vineflower: $vineflowerCount
+Ошибок Vineflower: $vineflowerErrors
                     """.trimIndent()
                 )
 
