@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - bebebe-x-3
+      - bebebe-x-5-max
       - source-export
 
 jobs:
