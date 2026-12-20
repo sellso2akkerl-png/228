@@ -18,6 +18,8 @@ import org.benf.cfr.reader.api.OutputSinkFactory
 import org.benf.cfr.reader.api.SinkReturns
 import org.jetbrains.java.decompiler.api.Decompiler
 import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
+import org.jetbrains.java.decompiler.struct.StructClass
+import org.jetbrains.java.decompiler.util.DataInputFullStream
 import com.strobel.assembler.metadata.ArrayTypeLoader
 import com.strobel.decompiler.Decompiler as ProcyonDecompiler
 import com.strobel.decompiler.DecompilerSettings
@@ -490,7 +492,22 @@ class MainActivity : Activity() {
                             "Не удалось создать папку Vineflower"
                         }
 
-                        val builder = Decompiler.builder()
+                        // Android/Dex не хранит .class ресурс самой StructContext,
+                    // поэтому Vineflower не может получить sentinel через getResourceAsStream().
+                    // Инициализируем sentinel из реального class-файла до создания Builder.
+                    val sentinelField = Class.forName(
+                        "org.jetbrains.java.decompiler.struct.StructContext"
+                    ).getDeclaredField("SENTINEL_CLASS")
+                    sentinelField.isAccessible = true
+                    if (sentinelField.get(null) == null) {
+                        val sentinelBytes = classFiles.first().readBytes()
+                        sentinelField.set(
+                            null,
+                            StructClass.create(DataInputFullStream(sentinelBytes), false)
+                        )
+                    }
+
+                    val builder = Decompiler.builder()
                             .inputs(*classFiles.toTypedArray())
                             .output(DirectoryResultSaver(vineflowerDir))
                             .option("include-runtime", "0")
