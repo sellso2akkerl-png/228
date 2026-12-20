@@ -510,6 +510,7 @@ class MainActivity : Activity() {
                 }
 
                 val procyonSettings = DecompilerSettings.javaDefaults()
+                val procyonErrorDetails = StringBuilder()
 
                 classFiles.forEachIndexed { index, classFile ->
                     try {
@@ -568,9 +569,18 @@ class MainActivity : Activity() {
                         } else {
                             procyonErrors++
                         }
-                    } catch (_: Throwable) {
+                    } catch (e: Throwable) {
                         procyonErrors++
+                        if (procyonErrors <= 5) {
+                            procyonErrorDetails.appendLine("CLASS: ${classFile.relativeTo(destination).path}")
+                            procyonErrorDetails.appendLine(e.stackTraceToString())
+                            procyonErrorDetails.appendLine()
+                        }
                     }
+                }
+
+                if (procyonErrorDetails.isNotBlank()) {
+                    File(destination, "procyon_errors.txt").writeText(procyonErrorDetails.toString())
                 }
 
                 // ASM: проверка структуры каждого class-файла без исполнения кода.
