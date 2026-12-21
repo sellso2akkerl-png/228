@@ -547,6 +547,7 @@ class MainActivity : Activity() {
                 val procyonErrorDetails = StringBuilder()
 
                 classFiles.forEachIndexed { index, classFile ->
+                    val openedProcyonJars = mutableListOf<JarFile>()
                     try {
                         if (index % 25 == 0) {
                             setStatus("Procyon: ${index + 1}/${classFiles.size} CLASS…")
@@ -581,10 +582,18 @@ class MainActivity : Activity() {
 
                         val typeLoaders = mutableListOf<com.strobel.assembler.metadata.ITypeLoader>()
                         typeLoaders.add(ArrayTypeLoader(classBytes))
-                        typeLoaders.add(JarTypeLoader(JarFile(classIndexJar)))
-                        typeLoaders.add(JarTypeLoader(JarFile(androidApiJar)))
+                        typeLoaders.add(
+                            JarTypeLoader(JarFile(classIndexJar).also { openedProcyonJars.add(it) })
+                        )
+                        typeLoaders.add(
+                            JarTypeLoader(JarFile(androidApiJar).also { openedProcyonJars.add(it) })
+                        )
                         jarFiles.forEach { dependencyJar ->
-                            runCatching { typeLoaders.add(JarTypeLoader(JarFile(dependencyJar))) }
+                            runCatching {
+                                val opened = JarFile(dependencyJar)
+                                openedProcyonJars.add(opened)
+                                typeLoaders.add(JarTypeLoader(opened))
+                            }
                         }
 
                         // InputTypeLoader normalizes descriptors and delegates to the
@@ -651,6 +660,8 @@ class MainActivity : Activity() {
                             procyonErrorDetails.appendLine(e.stackTraceToString())
                             procyonErrorDetails.appendLine()
                         }
+                    } finally {
+                        openedProcyonJars.forEach { jar -> runCatching { jar.close() } }
                     }
                 }
 
