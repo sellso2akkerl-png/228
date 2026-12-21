@@ -21,6 +21,7 @@ import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
 import com.strobel.assembler.metadata.ArrayTypeLoader
 import com.strobel.assembler.metadata.CompositeTypeLoader
 import com.strobel.assembler.metadata.JarTypeLoader
+import com.strobel.assembler.metadata.InputTypeLoader
 import java.util.jar.JarFile
 import com.strobel.decompiler.Decompiler as ProcyonDecompiler
 import com.strobel.decompiler.DecompilerSettings
@@ -29,7 +30,7 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
 
-// BEBEBE X 5.0.8: Android classloader resource bridge for Vineflower and Procyon.
+// BEBEBE X 5.0.9: Android-safe runtime lookup and indexed Procyon class loading.
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
@@ -509,7 +510,7 @@ class MainActivity : Activity() {
                     val builder = Decompiler.builder()
                         .inputs(*classFiles.toTypedArray())
                         .output(DirectoryResultSaver(vineflowerDir))
-                        .option("include-runtime", androidApiJar.absolutePath)
+                        .option("include-runtime", "0")
 
                     val vineflowerLibraries = mutableListOf<File>()
                     vineflowerLibraries.add(androidApiJar)
@@ -562,14 +563,35 @@ class MainActivity : Activity() {
                                 androidApiJar.outputStream().use { output -> input.copyTo(output) }
                             }
                         }
+
+                        // Procyon needs a complete view of the input archive, not only
+                        // the current CLASS. Build one indexed JAR for all extracted classes.
+                        val classIndexJar = File(cacheDir, "procyon-class-index.jar")
+                        if (!classIndexJar.exists() || classIndexJar.length() == 0L) {
+                            ZipOutputStream(BufferedOutputStream(FileOutputStream(classIndexJar))).use { zip ->
+                                classFiles.forEach { indexedClass ->
+                                    val entryName = indexedClass.relativeTo(destination).path
+                                        .replace(File.separatorChar, '/')
+                                    zip.putNextEntry(ZipEntry(entryName))
+                                    indexedClass.inputStream().use { input -> input.copyTo(zip) }
+                                    zip.closeEntry()
+                                }
+                            }
+                        }
+
                         val typeLoaders = mutableListOf<com.strobel.assembler.metadata.ITypeLoader>()
                         typeLoaders.add(ArrayTypeLoader(classBytes))
+                        typeLoaders.add(JarTypeLoader(JarFile(classIndexJar)))
                         typeLoaders.add(JarTypeLoader(JarFile(androidApiJar)))
                         jarFiles.forEach { dependencyJar ->
                             runCatching { typeLoaders.add(JarTypeLoader(JarFile(dependencyJar))) }
                         }
-                        // Android/JAR loaders, as recommended by Procyon's hosting API.
-                        procyonSettings.typeLoader = CompositeTypeLoader(*typeLoaders.toTypedArray())
+
+                        // InputTypeLoader normalizes descriptors and delegates to the
+                        // archive/API loaders; this follows Procyon's documented hosting pattern.
+                        procyonSettings.typeLoader = InputTypeLoader(
+                            CompositeTypeLoader(*typeLoaders.toTypedArray())
+                        )
 
                         val writer = StringWriter()
                         val textOutput = PlainTextOutput(writer)
