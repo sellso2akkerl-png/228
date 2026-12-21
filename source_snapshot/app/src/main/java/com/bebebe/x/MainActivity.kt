@@ -26,8 +26,12 @@ import com.strobel.decompiler.Decompiler as ProcyonDecompiler
 import com.strobel.decompiler.DecompilerSettings
 import com.strobel.decompiler.PlainTextOutput
 import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
+import org.jetbrains.java.decompiler.struct.StructClass
+import org.jetbrains.java.decompiler.struct.StructContext
+import org.jetbrains.java.decompiler.util.DataInputFullStream
 
 // BEBEBE X 5.0.9: Android-safe runtime lookup and indexed Procyon class loading.
 class MainActivity : Activity() {
@@ -516,6 +520,29 @@ class MainActivity : Activity() {
                         assets.open("android-api.jar").use { input ->
                             androidApiJar.outputStream().use { output -> input.copyTo(output) }
                         }
+                    }
+
+                    // Android does not expose dependency .class files as class-loader resources.
+                    // Vineflower 1.12.0 assumes StructContext.class is available through
+                    // getResourceAsStream(), so seed its missing-class sentinel before build().
+                    val sentinelField = StructContext::class.java.getDeclaredField("SENTINEL_CLASS")
+                    sentinelField.isAccessible = true
+                    if (sentinelField.get(null) == null) {
+                        val sentinelWriter = ClassWriter(0)
+                        sentinelWriter.visit(
+                            Opcodes.V1_8,
+                            Opcodes.ACC_PUBLIC,
+                            "bebebe/internal/MissingClassSentinel",
+                            null,
+                            "java/lang/Object",
+                            null
+                        )
+                        sentinelWriter.visitEnd()
+                        val sentinelClass = StructClass.create(
+                            DataInputFullStream(sentinelWriter.toByteArray()),
+                            false
+                        )
+                        sentinelField.set(null, sentinelClass)
                     }
 
                     val builder = Decompiler.builder()
