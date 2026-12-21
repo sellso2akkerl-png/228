@@ -21,7 +21,6 @@ import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
 import com.strobel.assembler.metadata.ArrayTypeLoader
 import com.strobel.assembler.metadata.CompositeTypeLoader
 import com.strobel.assembler.metadata.JarTypeLoader
-import com.strobel.assembler.metadata.InputTypeLoader
 import java.util.jar.JarFile
 import com.strobel.decompiler.Decompiler as ProcyonDecompiler
 import com.strobel.decompiler.DecompilerSettings
@@ -596,11 +595,10 @@ class MainActivity : Activity() {
                             }
                         }
 
-                        // InputTypeLoader normalizes descriptors and delegates to the
-                        // archive/API loaders; this follows Procyon's documented hosting pattern.
-                        procyonSettings.typeLoader = InputTypeLoader(
+                        // Resolve the target class, all archive classes, Android API stubs,
+                        // and nested dependency JARs through one ordered loader.
+                        procyonSettings.typeLoader =
                             CompositeTypeLoader(*typeLoaders.toTypedArray())
-                        )
 
                         val writer = StringWriter()
                         val textOutput = PlainTextOutput(writer)
