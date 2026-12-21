@@ -546,6 +546,28 @@ class MainActivity : Activity() {
 
                 val procyonErrorDetails = StringBuilder()
 
+                val androidApiJar = File(cacheDir, "android-api.jar")
+                if (!androidApiJar.exists()) {
+                    assets.open("android-api.jar").use { input ->
+                        androidApiJar.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+
+                // Rebuild the archive index for every imported input; never reuse stale classes.
+                val classIndexJar = File(cacheDir, "procyon-class-index.jar")
+                if (classIndexJar.exists()) {
+                    check(classIndexJar.delete()) { "Не удалось обновить индекс классов Procyon" }
+                }
+                ZipOutputStream(BufferedOutputStream(FileOutputStream(classIndexJar))).use { zip ->
+                    classFiles.forEach { indexedClass ->
+                        val entryName = indexedClass.relativeTo(destination).path
+                            .replace(File.separatorChar, '/')
+                        zip.putNextEntry(ZipEntry(entryName))
+                        indexedClass.inputStream().use { input -> input.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                }
+
                 classFiles.forEachIndexed { index, classFile ->
                     val openedProcyonJars = mutableListOf<JarFile>()
                     try {
@@ -558,28 +580,6 @@ class MainActivity : Activity() {
                         val classBytes = classFile.readBytes()
                         val internalName = ClassReader(classBytes).className
                         val procyonSettings = DecompilerSettings.javaDefaults()
-                        val androidApiJar = File(cacheDir, "android-api.jar")
-                        if (!androidApiJar.exists()) {
-                            assets.open("android-api.jar").use { input ->
-                                androidApiJar.outputStream().use { output -> input.copyTo(output) }
-                            }
-                        }
-
-                        // Procyon needs a complete view of the input archive, not only
-                        // the current CLASS. Build one indexed JAR for all extracted classes.
-                        val classIndexJar = File(cacheDir, "procyon-class-index.jar")
-                        if (!classIndexJar.exists() || classIndexJar.length() == 0L) {
-                            ZipOutputStream(BufferedOutputStream(FileOutputStream(classIndexJar))).use { zip ->
-                                classFiles.forEach { indexedClass ->
-                                    val entryName = indexedClass.relativeTo(destination).path
-                                        .replace(File.separatorChar, '/')
-                                    zip.putNextEntry(ZipEntry(entryName))
-                                    indexedClass.inputStream().use { input -> input.copyTo(zip) }
-                                    zip.closeEntry()
-                                }
-                            }
-                        }
-
                         val typeLoaders = mutableListOf<com.strobel.assembler.metadata.ITypeLoader>()
                         typeLoaders.add(ArrayTypeLoader(classBytes))
                         typeLoaders.add(
