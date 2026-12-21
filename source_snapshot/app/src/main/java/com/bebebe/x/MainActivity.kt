@@ -263,67 +263,79 @@ class MainActivity : Activity() {
                 "Не удалось очистить папку"
             }
         }
-
         check(destination.mkdirs() || destination.isDirectory)
 
-        var count = 0
-        var totalBytes = 0L
-
-        val raw = contentResolver.openInputStream(uri)
-            ?: error("Не удалось открыть архив")
-
-        ZipInputStream(BufferedInputStream(raw)).use { zip ->
-
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                val safe = safePath(entry.name)
-
-                if (safe == null) {
-                    zip.closeEntry()
-                    continue
+        // Copy the provider stream to a seekable file first. ZipFile reads the
+        // central directory and is more reliable for APK/JAR/ZIP providers.
+        val archiveCopy = File(cacheDir, "bebebe_import_${System.currentTimeMillis()}.zip")
+        try {
+            val raw = contentResolver.openInputStream(uri)
+                ?: error("Не удалось открыть выбранный файл")
+            raw.use { input ->
+                FileOutputStream(archiveCopy).use { output ->
+                    input.copyTo(output)
                 }
+            }
 
-                val output = File(destination, safe)
+            require(archiveCopy.length() >= 22L) {
+                "Файл слишком мал или не является ZIP/JAR/APK"
+            }
 
-                check(
-                    output.canonicalPath.startsWith(
-                        destination.canonicalPath + File.separator
-                    )
-                ) {
-                    "Недопустимый путь в архиве"
-                }
+            var count = 0
+            var totalBytes = 0L
+            ZipFile(archiveCopy).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val safe = safePath(entry.name)
+                    if (safe == null) continue
 
-                if (entry.isDirectory) {
-                    check(output.mkdirs() || output.isDirectory)
-                } else {
+                    val output = File(destination, safe)
+                    check(
+                        output.canonicalPath.startsWith(
+                            destination.canonicalPath + File.separator
+                        )
+                    ) {
+                        "Недопустимый путь в архиве"
+                    }
+
+                    if (entry.isDirectory) {
+                        check(output.mkdirs() || output.isDirectory)
+                        continue
+                    }
+
                     check(output.parentFile?.let {
                         it.mkdirs() || it.isDirectory
                     } ?: false)
 
-                    FileOutputStream(output).use { stream ->
-                        val buffer = ByteArray(8192)
-
-                        while (true) {
-                            val n = zip.read(buffer)
-                            if (n < 0) break
-
-                            totalBytes += n
-                            require(totalBytes <= MAX_BYTES) {
-                                "Превышен лимит 512 МБ"
+                    zip.getInputStream(entry).use { input ->
+                        FileOutputStream(output).use { stream ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                totalBytes += n
+                                require(totalBytes <= MAX_BYTES) {
+                                    "Превышен лимит 512 МБ"
+                                }
+                                stream.write(buffer, 0, n)
                             }
-
-                            stream.write(buffer, 0, n)
                         }
                     }
-
                     count++
                 }
-
-                zip.closeEntry()
             }
-        }
 
-        return count
+            require(count > 0) {
+                "В выбранном файле не найдено записей ZIP. Проверь, что выбран именно исходный .jar/.apk/.zip, а не ярлык или пустой файл."
+            }
+            return count
+        } catch (e: Exception) {
+            destination.deleteRecursively()
+            throw e
+        } finally {
+            archiveCopy.delete()
+        }
     }
 
     private fun processArchive(uri: Uri) {
