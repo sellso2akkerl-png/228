@@ -16,7 +16,8 @@ import java.util.zip.*
 import org.benf.cfr.reader.api.CfrDriver
 import org.benf.cfr.reader.api.OutputSinkFactory
 import org.benf.cfr.reader.api.SinkReturns
-import org.jetbrains.java.decompiler.api.Decompiler
+import org.jetbrains.java.decompiler.main.Fernflower
+import org.jetbrains.java.decompiler.main.extern.IFernflowerLogger
 import org.jetbrains.java.decompiler.main.decompiler.DirectoryResultSaver
 import com.strobel.assembler.metadata.ArrayTypeLoader
 import com.strobel.assembler.metadata.CompositeTypeLoader
@@ -522,9 +523,15 @@ class MainActivity : Activity() {
                         }
                     }
 
-                    // Android does not expose dependency .class files as class-loader resources.
-                    // Vineflower 1.12.0 assumes StructContext.class is available through
-                    // getResourceAsStream(), so seed its missing-class sentinel before build().
+                    // Construct Fernflower directly so its DecompilerContext exists before
+                    // creating Vineflower's fallback sentinel. Builder.build() adds sources
+                    // immediately, leaving no opportunity to seed the sentinel on Android.
+                    val vineflower = Fernflower(
+                        DirectoryResultSaver(vineflowerDir),
+                        mapOf("include-runtime" to "0"),
+                        IFernflowerLogger.NO_OP
+                    )
+
                     val sentinelField = StructContext::class.java.getDeclaredField("SENTINEL_CLASS")
                     sentinelField.isAccessible = true
                     if (sentinelField.get(null) == null) {
@@ -545,17 +552,14 @@ class MainActivity : Activity() {
                         sentinelField.set(null, sentinelClass)
                     }
 
-                    val builder = Decompiler.builder()
-                        .inputs(*classFiles.toTypedArray())
-                        .output(DirectoryResultSaver(vineflowerDir))
-                        .option("include-runtime", "0")
-
-                    val vineflowerLibraries = mutableListOf<File>()
-                    vineflowerLibraries.add(androidApiJar)
-                    vineflowerLibraries.addAll(jarFiles)
-                    builder.libraries(*vineflowerLibraries.toTypedArray())
-
-                        builder.build().decompile()
+                    classFiles.forEach { vineflower.addSource(it) }
+                    vineflower.addLibrary(androidApiJar)
+                    jarFiles.forEach { vineflower.addLibrary(it) }
+                    try {
+                        vineflower.decompileContext()
+                    } finally {
+                        vineflower.clearContext()
+                    }
                     } catch (e: Throwable) {
                         vineflowerErrors++
                         vineflowerErrorMessage = e.stackTraceToString()
