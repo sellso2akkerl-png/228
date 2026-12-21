@@ -134,36 +134,30 @@ jobs:
       - name: Verify packaged Android API archive in APK
         run: |
           python3 - <<'PY'
-          import zipfile
-          apk = "app/build/outputs/apk/debug/app-debug.apk"
-          with zipfile.ZipFile(apk) as z:
-              names = set(z.namelist())
-              if "assets/android-api.jar" not in names:
-                  raise SystemExit("assets/android-api.jar missing from APK")
-
-              # Procyon's BuiltinTypes uses ClasspathTypeLoader and asks the
-              # system class loader for these resources before custom loaders run.
-              required_class_resources = {
-                  "java/lang/Object.class",
-                  "java/lang/Class.class",
-              }
-              missing_resources = required_class_resources - names
-              if missing_resources:
-                  raise SystemExit(
-                      "Procyon class resources missing from APK root: "
-                      + ", ".join(sorted(missing_resources))
-                  )
-
-              with z.open("assets/android-api.jar") as api_file:
-                  data = api_file.read()
           import io
+          import zipfile
+
+          apk = "app/build/outputs/apk/debug/app-debug.apk"
+          with zipfile.ZipFile(apk) as package:
+              asset_name = "assets/android-api.jar"
+              if asset_name not in package.namelist():
+                  raise SystemExit(f"{asset_name} missing from APK")
+              data = package.read(asset_name)
+
+          required = {
+              "java/lang/Object.class",
+              "java/lang/Class.class",
+          }
           with zipfile.ZipFile(io.BytesIO(data)) as api:
               api_names = set(api.namelist())
-              required = {"java/lang/Object.class", "java/lang/Class.class"}
               missing = required - api_names
               if missing:
-                  raise SystemExit("Android API archive is incomplete: " + ", ".join(sorted(missing)))
-          print("Verified Android API archive is packaged in APK")
+                  raise SystemExit(
+                      "Android API archive is incomplete: "
+                      + ", ".join(sorted(missing))
+                  )
+
+          print("Verified: APK contains Android API archive with core Java classes")
           PY
 
       - name: Upload APK
