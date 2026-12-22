@@ -6,6 +6,9 @@ import android.os.Bundle
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
 import android.provider.OpenableColumns
@@ -48,7 +51,10 @@ class MainActivity : Activity() {
     private var sourceName = "archive"
 
     private val purple = Color.rgb(177, 105, 255)
-    private val dark = Color.rgb(13, 12, 24)
+    private val dark = Color.rgb(10, 11, 22)
+    private val panel = Color.rgb(22, 24, 43)
+    private val muted = Color.rgb(164, 169, 190)
+    private val cyan = Color.rgb(87, 220, 230)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,19 +64,30 @@ class MainActivity : Activity() {
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 20, 20, 20)
+            setPadding(dp(16), dp(14), dp(16), dp(12))
             setBackgroundColor(dark)
         }
 
-        page.addView(label("BEBEBE X 5.0 MAX", 29f, purple, true))
-        page.addView(label("ULTIMATE ANALYZER", 14f, Color.WHITE))
-
-        val scroll = ScrollView(this)
+        val scroll = ScrollView(this).apply {
+            clipToPadding = false
+            isFillViewport = true
+        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(18))
         }
-
         scroll.addView(content)
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(18))
+            background = rounded(intArrayOf(Color.rgb(38, 25, 68), Color.rgb(20, 39, 65)), dp(22).toFloat())
+        }
+        hero.addView(label("BEBEBE X", 28f, Color.WHITE, true))
+        hero.addView(label("5.1 MAX  •  ANDROID ANALYZER", 12f, cyan, true))
+        hero.addView(label("Извлечение · декомпиляция · анализ байткода", 13f, Color.rgb(222, 225, 240)))
+        content.addView(hero, matchWrap().apply { bottomMargin = dp(14) })
+        content.addView(sectionTitle("ИНСТРУМЕНТЫ"))
 
         addButton(content, "Выбрать APK / JAR / ZIP") {
             pickArchive(PICK_FILE)
@@ -104,26 +121,39 @@ class MainActivity : Activity() {
             pickArchive(PICK_FIRST)
         }
 
+        content.addView(sectionTitle("РЕЗУЛЬТАТЫ И ЭКСПОРТ"))
         exportButton = Button(this).apply {
             text = "Экспортировать ZIP"
             isEnabled = false
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            isAllCaps = false
+            background = rounded(intArrayOf(Color.rgb(116, 67, 196), Color.rgb(72, 83, 190)), dp(15).toFloat())
+            setPadding(dp(12), dp(5), dp(12), dp(5))
             setOnClickListener { createExport() }
         }
         content.addView(exportButton, matchWrap())
 
-        status = label("Ожидание файла…", 16f, purple, true)
-        content.addView(status)
+        status = label("Ожидание файла…", 14f, cyan, true).apply {
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(intArrayOf(panel, panel), dp(14).toFloat())
+        }
+        content.addView(status, matchWrap())
 
+        content.addView(sectionTitle("ПОИСК ПО ФАЙЛАМ"))
         searchInput = EditText(this).apply {
             hint = "Введите текст для поиска"
             setTextColor(Color.WHITE)
-            setHintTextColor(Color.LTGRAY)
+            setHintTextColor(muted)
+            textSize = 14f
+            setSingleLine(true)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            background = rounded(intArrayOf(panel, panel), dp(13).toFloat())
         }
-        content.addView(searchInput)
+        content.addView(searchInput, matchWrap())
 
-        content.addView(
-            label("Результаты", 18f, Color.WHITE, true)
-        )
+        content.addView(sectionTitle("ЖУРНАЛ РАБОТЫ"))
 
         addButton(content, "Копировать результаты") {
             val resultText = log.text?.toString().orEmpty()
@@ -138,10 +168,13 @@ class MainActivity : Activity() {
             }
         }
 
-        log = label("BEBEBE X 5.0 MAX готов.", 12f, Color.LTGRAY).apply {
+        log = label("BEBEBE X готов к работе.", 12f, Color.rgb(213, 216, 231)).apply {
             setTextIsSelectable(true)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = rounded(intArrayOf(Color.rgb(17, 19, 34), Color.rgb(17, 19, 34)), dp(14).toFloat())
+            setLineSpacing(dp(3).toFloat(), 1f)
         }
-        content.addView(log)
+        content.addView(log, matchWrap())
 
         page.addView(
             scroll,
@@ -155,6 +188,21 @@ class MainActivity : Activity() {
         setContentView(page)
     }
 
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun rounded(colors: IntArray, radius: Float): GradientDrawable =
+        GradientDrawable(
+            if (colors.size > 1) GradientDrawable.Orientation.TL_BR else GradientDrawable.Orientation.LEFT_RIGHT,
+            colors
+        ).apply { cornerRadius = radius }
+
+    private fun sectionTitle(value: String): TextView =
+        label(value, 11f, muted, true).apply {
+            letterSpacing = 0.12f
+            setPadding(dp(2), dp(16), dp(2), dp(6))
+        }
+
     private fun label(
         value: String,
         size: Float,
@@ -165,10 +213,8 @@ class MainActivity : Activity() {
             text = value
             textSize = size
             setTextColor(color)
-            if (bold) {
-                setTypeface(null, android.graphics.Typeface.BOLD)
-            }
-            setPadding(0, 9, 0, 9)
+            if (bold) setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(5), 0, dp(5))
         }
     }
 
@@ -187,9 +233,17 @@ class MainActivity : Activity() {
     ) {
         val button = Button(this).apply {
             text = title
+            textSize = 13f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Color.rgb(244, 244, 252))
+            typeface = Typeface.DEFAULT_BOLD
+            isAllCaps = false
+            minHeight = dp(52)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = rounded(intArrayOf(Color.rgb(31, 34, 57), Color.rgb(24, 28, 49)), dp(15).toFloat())
             setOnClickListener { action() }
         }
-        parent.addView(button, matchWrap())
+        parent.addView(button, matchWrap().apply { bottomMargin = dp(2) })
     }
 
     private fun showResult(text: String) {
