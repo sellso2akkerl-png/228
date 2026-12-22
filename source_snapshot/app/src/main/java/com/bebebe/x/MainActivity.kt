@@ -830,7 +830,7 @@ class MainActivity : Activity() {
                     0
                 }
 
-                updateProgress("Vineflower · завершено", classFiles.size, classFiles.size, 3)
+                if (runFullAnalysis) updateProgress("Vineflower · завершено", classFiles.size, classFiles.size, 3)
 
                 // Третий движок: Procyon. Каждый CLASS обрабатывается отдельно.
                 var procyonCount = 0
@@ -989,7 +989,7 @@ class MainActivity : Activity() {
                     File(destination, "procyon_errors.txt").writeText(procyonErrorDetails.toString())
                 }
 
-                updateProgress("Procyon · завершено", classFiles.size, classFiles.size, 4)
+                if (runFullAnalysis) updateProgress("Procyon · завершено", classFiles.size, classFiles.size, 4)
 
                 // ASM: проверка структуры каждого class-файла без исполнения кода.
                 var asmOk = 0
