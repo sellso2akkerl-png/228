@@ -51,8 +51,8 @@ class MainActivity : Activity() {
     private lateinit var progressPercent: TextView
     private lateinit var progressEta: TextView
     private var taskStartedAtMs: Long = 0L
-    private var fullAnalysisEnabled = false
-    private var currentStageCount = 6
+    private var selectedProcessingMode = 0
+    private var currentStageCount = 4
 
     private var resultDir: File? = null
     private var firstCompareDir: File? = null
@@ -158,18 +158,29 @@ class MainActivity : Activity() {
         }
         val modeTitle = label("РЕЖИМ ОБРАБОТКИ", 10f, muted, true)
         modeCard.addView(modeTitle)
-        val modeSwitch = Switch(this).apply {
-            text = "Быстрый режим · CFR + ASM"
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            isChecked = false
-            setOnCheckedChangeListener { _, checked ->
-                fullAnalysisEnabled = checked
-                text = if (checked) "Полный анализ · CFR + Vineflower + Procyon + ASM"
-                    else "Быстрый режим · CFR + ASM"
-            }
+        val modeChoices = RadioGroup(this).apply {
+            orientation = RadioGroup.VERTICAL
         }
-        modeCard.addView(modeSwitch)
+        val modeLabels = listOf(
+            "Быстрый · CFR + ASM",
+            "Vineflower отдельно · CFR + Vineflower + ASM",
+            "Procyon отдельно · CFR + Procyon + ASM",
+            "Полный · CFR + Vineflower + Procyon + ASM"
+        )
+        modeLabels.forEachIndexed { index, caption ->
+            modeChoices.addView(RadioButton(this).apply {
+                text = caption
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                buttonTintList = android.content.res.ColorStateList.valueOf(cyan)
+                id = 7100 + index
+                isChecked = index == selectedProcessingMode
+            })
+        }
+        modeChoices.setOnCheckedChangeListener { _, checkedId ->
+            selectedProcessingMode = (checkedId - 7100).coerceIn(0, 3)
+        }
+        modeCard.addView(modeChoices)
         content.addView(modeCard, matchWrap().apply { bottomMargin = dp(8) })
         content.addView(sectionTitle("ИНСТРУМЕНТЫ"))
 
@@ -574,8 +585,13 @@ class MainActivity : Activity() {
         Thread {
             try {
                 taskStartedAtMs = System.currentTimeMillis()
-                currentStageCount = if (fullAnalysisEnabled) 6 else 4
-                val runFullAnalysis = fullAnalysisEnabled
+                val runVineflower = selectedProcessingMode == 1 || selectedProcessingMode == 3
+                val runProcyon = selectedProcessingMode == 2 || selectedProcessingMode == 3
+                val runFullAnalysis = runVineflower && runProcyon
+                val optionalEngineCount = (if (runVineflower) 1 else 0) + (if (runProcyon) 1 else 0)
+                val asmStage = 3 + optionalEngineCount
+                val compareStage = 4 + optionalEngineCount
+                currentStageCount = compareStage
                 sourceName = queryName(uri)
                 setStatus("Распаковка архива…")
 
@@ -743,7 +759,7 @@ class MainActivity : Activity() {
                     vineflowerDir.deleteRecursively()
                 }
 
-                if (runFullAnalysis && classFiles.isNotEmpty()) {
+                if (runVineflower && classFiles.isNotEmpty()) {
                     try {
                         setStatus("Vineflower: обработка ${classFiles.size} CLASS…")
                         updateProgress("Vineflower · анализ", 0, classFiles.size, 3)
@@ -830,7 +846,7 @@ class MainActivity : Activity() {
                     0
                 }
 
-                if (runFullAnalysis) updateProgress("Vineflower · завершено", classFiles.size, classFiles.size, 3)
+                if (runVineflower) updateProgress("Vineflower · завершено", classFiles.size, classFiles.size, 3)
 
                 // Третий движок: Procyon. Каждый CLASS обрабатывается отдельно.
                 var procyonCount = 0
@@ -847,7 +863,7 @@ class MainActivity : Activity() {
 
                 val procyonErrorDetails = StringBuilder()
 
-                if (runFullAnalysis) {
+                if (runProcyon) {
                 val androidApiJar = File(cacheDir, "android-api.jar")
                 if (!androidApiJar.exists()) {
                     assets.open("android-api.jar").use { input ->
@@ -875,7 +891,7 @@ class MainActivity : Activity() {
                     try {
                         if (index % 5 == 0 || index == classFiles.lastIndex) {
                             setStatus("Procyon: ${index + 1}/${classFiles.size} CLASS…")
-                            updateProgress("Procyon · декомпиляция", index + 1, classFiles.size, 4)
+                            updateProgress("Procyon · декомпиляция", index + 1, classFiles.size, if (runVineflower) 4 else 3)
                         }
 
                         // Android не предоставляет стандартный JDK ClasspathTypeLoader
@@ -989,7 +1005,7 @@ class MainActivity : Activity() {
                     File(destination, "procyon_errors.txt").writeText(procyonErrorDetails.toString())
                 }
 
-                if (runFullAnalysis) updateProgress("Procyon · завершено", classFiles.size, classFiles.size, 4)
+                if (runProcyon) updateProgress("Procyon · завершено", classFiles.size, classFiles.size, if (runVineflower) 4 else 3)
 
                 // ASM: проверка структуры каждого class-файла без исполнения кода.
                 var asmOk = 0
@@ -999,7 +1015,7 @@ class MainActivity : Activity() {
                     out.appendLine("file,class_name,major_version,access,super_name,interfaces,fields,methods,status")
                     classFiles.forEachIndexed { asmIndex, classFile ->
                         if (asmIndex % 10 == 0 || asmIndex == classFiles.lastIndex) {
-                            updateProgress("ASM · проверка байткода", asmIndex + 1, classFiles.size, if (runFullAnalysis) 5 else 3)
+                            updateProgress("ASM · проверка байткода", asmIndex + 1, classFiles.size, asmStage)
                         }
                         val relative = classFile.relativeTo(destination).path
                             .replace(",", "_")
@@ -1082,7 +1098,7 @@ class MainActivity : Activity() {
                     out.appendLine("java_path,cfr_score,vineflower_score,procyon_score,selected_engine")
                     allJavaPaths.forEachIndexed { compareIndex, relative ->
                         if (compareIndex % 10 == 0 || compareIndex == allJavaPaths.size - 1) {
-                            updateProgress("Сравнение результатов", compareIndex + 1, allJavaPaths.size, if (runFullAnalysis) 6 else 4)
+                            updateProgress("Сравнение результатов", compareIndex + 1, allJavaPaths.size, compareStage)
                         }
                         val candidates = listOf(
                             "CFR" to cfrMap[relative],
@@ -1142,7 +1158,7 @@ class MainActivity : Activity() {
                     Ошибок CFR: $errors
 
                     Java от Vineflower: $vineflowerCount
-                    Режим: ${if (runFullAnalysis) "Полный анализ" else "Быстрый"}
+                    Режим: ${listOf("Быстрый", "Vineflower отдельно", "Procyon отдельно", "Полный анализ")[selectedProcessingMode]}
                     Ошибок Vineflower: $vineflowerErrors
                     Java от Procyon: $procyonCount
                     Ошибок Procyon: $procyonErrors
