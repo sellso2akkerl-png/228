@@ -126,6 +126,32 @@ jobs:
               out.write(data)
 
           print(f"Prepared {len(names)} Java API class resources and Vineflower sentinel")
+
+          # Procyon 0.6.0 hardcodes the system ClasspathTypeLoader in BuiltinTypes.
+          # The Android replacement is compiled from app source; remove the original
+          # class from the cached dependency to avoid a duplicate DEX class.
+          jars = glob.glob(os.path.expanduser(
+              "~/.gradle/caches/modules-2/files-2.1/org.bitbucket.mstrobel/"
+              "procyon-compilertools/0.6.0/**/*.jar"
+          ), recursive=True)
+          if not jars:
+              raise SystemExit("Procyon CompilerTools dependency JAR was not resolved")
+          jar_path = jars[0]
+          temp_path = jar_path + ".patched"
+          target_class = "com/strobel/assembler/metadata/BuiltinTypes.class"
+          with zipfile.ZipFile(jar_path, "r") as src, zipfile.ZipFile(
+              temp_path, "w", compression=zipfile.ZIP_DEFLATED
+          ) as dst:
+              found = False
+              for item in src.infolist():
+                  if item.filename == target_class:
+                      found = True
+                      continue
+                  dst.writestr(item, src.read(item.filename))
+          if not found:
+              raise SystemExit("BuiltinTypes.class not found in Procyon dependency")
+          os.replace(temp_path, jar_path)
+          print("Patched Procyon bootstrap for Android resources")
           PY
 
       - name: Build APK
