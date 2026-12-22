@@ -287,19 +287,48 @@ class MainActivity : Activity() {
         title: String,
         action: () -> Unit
     ) {
-        val button = Button(this).apply {
-            text = title
-            textSize = 13f
+        val glyph = when {
+            title.contains("Выбрать") -> "＋"
+            title.contains("файлов") -> "▤"
+            title.contains("Java") -> "⌘"
+            title.contains("Gradle") -> "▧"
+            title.contains("поиск", true) -> "⌕"
+            title.contains("зависим") -> "⇄"
+            title.contains("статист") -> "▥"
+            title.contains("Сравнить") -> "⇆"
+            else -> "›"
+        }
+        val button = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setTextColor(Color.rgb(244, 244, 252))
-            typeface = Typeface.DEFAULT_BOLD
-            isAllCaps = false
-            minHeight = dp(52)
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            background = rounded(intArrayOf(Color.rgb(31, 34, 57), Color.rgb(24, 28, 49)), dp(15).toFloat())
+            setPadding(dp(15), dp(11), dp(15), dp(11))
+            background = rounded(
+                intArrayOf(Color.rgb(34, 39, 67), Color.rgb(22, 30, 52)),
+                dp(17).toFloat()
+            )
+            elevation = dp(2).toFloat()
+            isClickable = true
+            isFocusable = true
             setOnClickListener { action() }
         }
-        parent.addView(button, matchWrap().apply { bottomMargin = dp(2) })
+        val icon = TextView(this).apply {
+            text = glyph
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(if (title.contains("Выбрать")) cyan else Color.rgb(190, 160, 255))
+            background = rounded(
+                intArrayOf(Color.argb(42, 139, 119, 255), Color.argb(22, 75, 190, 220)),
+                dp(12).toFloat()
+            )
+        }
+        button.addView(icon, LinearLayout.LayoutParams(dp(42), dp(42)))
+        val caption = label(title, 14f, Color.rgb(245, 246, 255), true).apply {
+            setPadding(dp(13), 0, dp(4), 0)
+        }
+        button.addView(caption, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val arrow = label("›", 25f, muted, false)
+        button.addView(arrow)
+        parent.addView(button, matchWrap().apply { bottomMargin = dp(4) })
     }
 
     private fun showResult(text: String) {
@@ -964,7 +993,10 @@ class MainActivity : Activity() {
                 val comparisonReport = File(destination, "engine_comparison.csv")
                 comparisonReport.bufferedWriter().use { out ->
                     out.appendLine("java_path,cfr_score,vineflower_score,procyon_score,selected_engine")
-                    allJavaPaths.forEach { relative ->
+                    allJavaPaths.forEachIndexed { compareIndex, relative ->
+                        if (compareIndex % 10 == 0 || compareIndex == allJavaPaths.lastIndex) {
+                            updateProgress("Сравнение результатов", compareIndex + 1, allJavaPaths.size, 6)
+                        }
                         val candidates = listOf(
                             "CFR" to cfrMap[relative],
                             "Vineflower" to vineflowerMap[relative],
@@ -1009,6 +1041,7 @@ class MainActivity : Activity() {
                 }
 
                 setStatus("Обработка завершена")
+                finishProgress("Обработка завершена")
                 showResult(
                     """
                     BEBEBE X 5.0 MAX
