@@ -994,7 +994,7 @@ class MainActivity : Activity() {
                 comparisonReport.bufferedWriter().use { out ->
                     out.appendLine("java_path,cfr_score,vineflower_score,procyon_score,selected_engine")
                     allJavaPaths.forEachIndexed { compareIndex, relative ->
-                        if (compareIndex % 10 == 0 || compareIndex == allJavaPaths.lastIndex) {
+                        if (compareIndex % 10 == 0 || compareIndex == allJavaPaths.size - 1) {
                             updateProgress("Сравнение результатов", compareIndex + 1, allJavaPaths.size, 6)
                         }
                         val candidates = listOf(
