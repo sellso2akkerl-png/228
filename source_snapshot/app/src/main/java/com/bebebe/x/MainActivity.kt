@@ -26,6 +26,7 @@ import com.strobel.assembler.metadata.ArrayTypeLoader
 import com.strobel.assembler.metadata.CompositeTypeLoader
 import com.strobel.assembler.metadata.JarTypeLoader
 import java.util.jar.JarFile
+import java.util.concurrent.atomic.AtomicBoolean
 import com.strobel.decompiler.Decompiler as ProcyonDecompiler
 import com.strobel.decompiler.DecompilerSettings
 import com.strobel.decompiler.PlainTextOutput
@@ -48,6 +49,8 @@ class MainActivity : Activity() {
     private lateinit var progressTitle: TextView
     private lateinit var progressCount: TextView
     private lateinit var progressPercent: TextView
+    private lateinit var progressEta: TextView
+    private var taskStartedAtMs: Long = 0L
 
     private var resultDir: File? = null
     private var firstCompareDir: File? = null
@@ -142,6 +145,8 @@ class MainActivity : Activity() {
         ).apply { topMargin = dp(10); bottomMargin = dp(7) })
         progressCount = label("Ожидание задачи", 11f, muted)
         progressCard.addView(progressCount)
+        progressEta = label("Оставшееся время: —", 11f, cyan)
+        progressCard.addView(progressEta)
         content.addView(progressCard, matchWrap().apply { bottomMargin = dp(7) })
         content.addView(sectionTitle("ИНСТРУМЕНТЫ"))
 
@@ -353,13 +358,32 @@ class MainActivity : Activity() {
         val safeTotal = total.coerceAtLeast(1)
         val safeCurrent = current.coerceIn(0, safeTotal)
         val stageFraction = safeCurrent.toFloat() / safeTotal.toFloat()
-        val overall = (((stageIndex - 1).coerceAtLeast(0) + stageFraction) * 100f /
-            stageCount.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+        val overallFraction = (((stageIndex - 1).coerceAtLeast(0) + stageFraction) /
+            stageCount.coerceAtLeast(1)).coerceIn(0f, 0.999f)
+        val overall = (overallFraction * 100f).toInt().coerceIn(0, 99)
+        val elapsedMs = if (taskStartedAtMs > 0L) System.currentTimeMillis() - taskStartedAtMs else 0L
+        val etaText = if (elapsedMs > 1000L && overallFraction > 0.01f) {
+            val remainingMs = (elapsedMs * (1f - overallFraction) / overallFraction).toLong()
+            "Осталось примерно: " + formatDuration(remainingMs)
+        } else "Оставшееся время: рассчитывается…"
         runOnUiThread {
             progressTitle.text = stage
             progressPercent.text = "$overall%"
             progressBar.progress = overall
             progressCount.text = "$safeCurrent / $total элементов этапа"
+            progressEta.text = etaText
+        }
+    }
+
+    private fun formatDuration(milliseconds: Long): String {
+        val seconds = (milliseconds / 1000L).coerceAtLeast(0L)
+        val hours = seconds / 3600L
+        val minutes = (seconds % 3600L) / 60L
+        val secs = seconds % 60L
+        return when {
+            hours > 0 -> "${hours} ч ${minutes} мин"
+            minutes > 0 -> "${minutes} мин ${secs} сек"
+            else -> "${secs} сек"
         }
     }
 
@@ -369,6 +393,7 @@ class MainActivity : Activity() {
             progressPercent.text = "100%"
             progressBar.progress = 100
             progressCount.text = "Все этапы завершены"
+            progressEta.text = "Оставшееся время: 0 сек"
         }
     }
 
@@ -525,6 +550,7 @@ class MainActivity : Activity() {
     private fun processArchive(uri: Uri) {
         Thread {
             try {
+                taskStartedAtMs = System.currentTimeMillis()
                 sourceName = queryName(uri)
                 setStatus("Распаковка архива…")
 
@@ -744,9 +770,25 @@ class MainActivity : Activity() {
                     classFiles.forEach { vineflower.addSource(it) }
                     vineflower.addLibrary(androidApiJar)
                     jarFiles.forEach { vineflower.addLibrary(it) }
+
+                    // Vineflower processes the archive in one batch. Observe emitted
+                    // Java files in parallel to keep the progress indicator alive.
+                    val vineflowerRunning = AtomicBoolean(true)
+                    val vineflowerMonitor = Thread {
+                        while (vineflowerRunning.get()) {
+                            val emitted = vineflowerDir.walkTopDown().count {
+                                it.isFile && it.extension.equals("java", true)
+                            }.coerceIn(0, classFiles.size)
+                            updateProgress("Vineflower · декомпиляция", emitted, classFiles.size, 3)
+                            try { Thread.sleep(700) } catch (_: InterruptedException) { break }
+                        }
+                    }
+                    vineflowerMonitor.start()
                     try {
                         vineflower.decompileContext()
                     } finally {
+                        vineflowerRunning.set(false)
+                        vineflowerMonitor.join(1500)
                         vineflower.clearContext()
                     }
                     } catch (e: Throwable) {
@@ -768,6 +810,7 @@ class MainActivity : Activity() {
                 // Третий движок: Procyon. Каждый CLASS обрабатывается отдельно.
                 var procyonCount = 0
                 var procyonErrors = 0
+                var procyonFallbacks = 0
                 val procyonDir = File(destination, "decompiled_procyon")
 
                 if (procyonDir.exists()) {
@@ -888,6 +931,22 @@ class MainActivity : Activity() {
                         }
                     } catch (e: Throwable) {
                         procyonErrors++
+                        // Preserve a fallback Java source when Procyon hits an unsupported
+                        // invokedynamic/AST pattern in an individual class.
+                        try {
+                            val fallbackRelative = classFile.relativeTo(destination).path
+                                .substringBeforeLast('.', classFile.name) + ".java"
+                            val fallback = listOf(
+                                File(vineflowerDir, fallbackRelative),
+                                File(javaDir, fallbackRelative)
+                            ).firstOrNull { it.isFile }
+                            if (fallback != null) {
+                                val output = File(procyonDir, fallbackRelative)
+                                output.parentFile?.mkdirs()
+                                fallback.copyTo(output, overwrite = true)
+                                procyonFallbacks++
+                            }
+                        } catch (_: Exception) { }
                         if (procyonErrors <= 5) {
                             procyonErrorDetails.appendLine("CLASS: ${classFile.relativeTo(destination).path}")
                             procyonErrorDetails.appendLine(e.stackTraceToString())
@@ -1058,6 +1117,7 @@ class MainActivity : Activity() {
                     Ошибок Vineflower: $vineflowerErrors
                     Java от Procyon: $procyonCount
                     Ошибок Procyon: $procyonErrors
+                    Резервных Java для Procyon: $procyonFallbacks
 
                     ASM: проверено $asmOk, ошибок $asmErrors
                     Лучших Java-файлов: $bestCount
