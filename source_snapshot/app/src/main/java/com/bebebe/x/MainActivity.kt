@@ -105,7 +105,7 @@ class MainActivity : Activity() {
         brand.addView(label("ANDROID REVERSE TOOLKIT", 10f, Color.rgb(174, 237, 245), true))
         brandLine.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val versionPill = TextView(this).apply {
-            text = "5.3 MAX"
+            text = "5.5 MAX"
             textSize = 11f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
@@ -1147,7 +1147,7 @@ class MainActivity : Activity() {
                 finishProgress("Обработка завершена")
                 showResult(
                     """
-                    BEBEBE X 5.0 MAX
+                    BEBEBE X 5.5.0
 
                     Исходный файл: $sourceName
 
@@ -1375,7 +1375,7 @@ class MainActivity : Activity() {
         val failed = (classes - decompiled).coerceAtLeast(0)
 
         val report = buildString {
-            appendLine("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X 5.0 MAX")
+            appendLine("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X 5.5.0")
             appendLine()
             appendLine("Всего файлов: ${files.size}")
             appendLine("CLASS-файлов: $classes")
