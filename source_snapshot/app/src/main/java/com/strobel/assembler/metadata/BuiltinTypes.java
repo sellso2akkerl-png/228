@@ -6,8 +6,7 @@
 package com.strobel.assembler.metadata;
 
 import com.strobel.util.ContractUtils;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
+import java.util.Base64;
 
 public final class BuiltinTypes {
     public static final TypeDefinition Boolean;
@@ -28,27 +27,22 @@ public final class BuiltinTypes {
     private static final class AndroidResourceTypeLoader implements ITypeLoader {
         @Override
         public boolean tryLoadType(final String internalName, final Buffer buffer) {
-            final String name = internalName + ".class";
-            InputStream stream = null;
-            try {
-                final ClassLoader loader = BuiltinTypes.class.getClassLoader();
-                stream = loader == null ? null : loader.getResourceAsStream(name);
-                if (stream == null) stream = BuiltinTypes.class.getResourceAsStream("/" + name);
-                if (stream == null) return false;
-                final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                final byte[] chunk = new byte[8192];
-                int n;
-                while ((n = stream.read(chunk)) != -1) bytes.write(chunk, 0, n);
-                final byte[] data = bytes.toByteArray();
-                buffer.reset(data.length);
-                System.arraycopy(data, 0, buffer.array(), 0, data.length);
-                buffer.position(0);
-                return data.length != 0;
-            } catch (Exception ignored) {
+            final String encoded;
+            if ("java/lang/Object".equals(internalName)) {
+                encoded = AndroidCoreClassBytes.OBJECT;
+            } else if ("java/lang/Class".equals(internalName)) {
+                encoded = AndroidCoreClassBytes.CLASS;
+            } else if ("java/lang/Record".equals(internalName)) {
+                encoded = AndroidCoreClassBytes.RECORD;
+            } else {
                 return false;
-            } finally {
-                if (stream != null) try { stream.close(); } catch (Exception ignored) { }
             }
+            if (encoded == null || encoded.isEmpty()) return false;
+            final byte[] data = Base64.getDecoder().decode(encoded);
+            buffer.reset(data.length);
+            System.arraycopy(data, 0, buffer.array(), 0, data.length);
+            buffer.position(0);
+            return true;
         }
     }
 
