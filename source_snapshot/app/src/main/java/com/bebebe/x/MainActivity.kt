@@ -44,6 +44,10 @@ class MainActivity : Activity() {
     private lateinit var log: TextView
     private lateinit var searchInput: EditText
     private lateinit var exportButton: Button
+    private lateinit var progressBar: ProgressBar
+    private lateinit var progressTitle: TextView
+    private lateinit var progressCount: TextView
+    private lateinit var progressPercent: TextView
 
     private var resultDir: File? = null
     private var firstCompareDir: File? = null
@@ -80,13 +84,65 @@ class MainActivity : Activity() {
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(18))
-            background = rounded(intArrayOf(Color.rgb(38, 25, 68), Color.rgb(20, 39, 65)), dp(22).toFloat())
+            setPadding(dp(22), dp(22), dp(22), dp(22))
+            background = rounded(
+                intArrayOf(Color.rgb(73, 42, 132), Color.rgb(31, 51, 105), Color.rgb(15, 91, 112)),
+                dp(26).toFloat()
+            )
+            elevation = dp(5).toFloat()
         }
-        hero.addView(label("BEBEBE X", 28f, Color.WHITE, true))
-        hero.addView(label("5.1 MAX  •  ANDROID ANALYZER", 12f, cyan, true))
-        hero.addView(label("Извлечение · декомпиляция · анализ байткода", 13f, Color.rgb(222, 225, 240)))
-        content.addView(hero, matchWrap().apply { bottomMargin = dp(14) })
+        val brandLine = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(label("BEBEBE X", 29f, Color.WHITE, true))
+        brand.addView(label("ANDROID REVERSE TOOLKIT", 10f, Color.rgb(174, 237, 245), true))
+        brandLine.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val versionPill = TextView(this).apply {
+            text = "5.3 MAX"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded(intArrayOf(Color.argb(65, 255, 255, 255), Color.argb(35, 255, 255, 255)), dp(30).toFloat())
+        }
+        brandLine.addView(versionPill)
+        hero.addView(brandLine)
+        hero.addView(label("Извлечение  •  декомпиляция  •  анализ", 13f, Color.rgb(235, 239, 255)).apply {
+            setPadding(0, dp(14), 0, dp(2))
+        })
+        content.addView(hero, matchWrap().apply { bottomMargin = dp(10) })
+
+        val progressCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(15))
+            background = rounded(intArrayOf(Color.rgb(26, 31, 55), Color.rgb(19, 27, 47)), dp(20).toFloat())
+            elevation = dp(2).toFloat()
+        }
+        val progressHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        progressTitle = label("Система готова", 14f, Color.WHITE, true)
+        progressHeader.addView(progressTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        progressPercent = label("0%", 18f, cyan, true)
+        progressHeader.addView(progressPercent)
+        progressCard.addView(progressHeader)
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(cyan)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(53, 61, 88))
+            setPadding(0, 0, 0, 0)
+        }
+        progressCard.addView(progressBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(7)
+        ).apply { topMargin = dp(10); bottomMargin = dp(7) })
+        progressCount = label("Ожидание задачи", 11f, muted)
+        progressCard.addView(progressCount)
+        content.addView(progressCard, matchWrap().apply { bottomMargin = dp(7) })
         content.addView(sectionTitle("ИНСТРУМЕНТЫ"))
 
         addButton(content, "Выбрать APK / JAR / ZIP") {
@@ -258,6 +314,35 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateProgress(
+        stage: String,
+        current: Int,
+        total: Int,
+        stageIndex: Int,
+        stageCount: Int = 6
+    ) {
+        val safeTotal = total.coerceAtLeast(1)
+        val safeCurrent = current.coerceIn(0, safeTotal)
+        val stageFraction = safeCurrent.toFloat() / safeTotal.toFloat()
+        val overall = (((stageIndex - 1).coerceAtLeast(0) + stageFraction) * 100f /
+            stageCount.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+        runOnUiThread {
+            progressTitle.text = stage
+            progressPercent.text = "$overall%"
+            progressBar.progress = overall
+            progressCount.text = "$safeCurrent / $total элементов этапа"
+        }
+    }
+
+    private fun finishProgress(message: String) {
+        runOnUiThread {
+            progressTitle.text = message
+            progressPercent.text = "100%"
+            progressBar.progress = 100
+            progressCount.text = "Все этапы завершены"
+        }
+    }
+
     private fun pickArchive(request: Int) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -315,7 +400,8 @@ class MainActivity : Activity() {
 
     private fun extractArchive(
         uri: Uri,
-        destination: File
+        destination: File,
+        onProgress: ((Int, Int) -> Unit)? = null
     ): Int {
         if (destination.exists()) {
             check(destination.deleteRecursively()) {
@@ -344,10 +430,16 @@ class MainActivity : Activity() {
             var totalBytes = 0L
             ZipFile(archiveCopy).use { zip ->
                 val entries = zip.entries()
+                val totalEntries = zip.size().coerceAtLeast(1)
+                var completedEntries = 0
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
                     val safe = safePath(entry.name)
-                    if (safe == null) continue
+                    if (safe == null) {
+                        completedEntries++
+                        onProgress?.invoke(completedEntries, totalEntries)
+                        continue
+                    }
 
                     val output = File(destination, safe)
                     check(
@@ -360,6 +452,8 @@ class MainActivity : Activity() {
 
                     if (entry.isDirectory) {
                         check(output.mkdirs() || output.isDirectory)
+                        completedEntries++
+                        onProgress?.invoke(completedEntries, totalEntries)
                         continue
                     }
 
@@ -382,6 +476,8 @@ class MainActivity : Activity() {
                         }
                     }
                     count++
+                    completedEntries++
+                    onProgress?.invoke(completedEntries, totalEntries)
                 }
             }
 
@@ -404,7 +500,10 @@ class MainActivity : Activity() {
                 setStatus("Распаковка архива…")
 
                 val destination = File(filesDir, "bebebe_output")
-                val extracted = extractArchive(uri, destination)
+                updateProgress("Распаковка архива", 0, 1, 1)
+                val extracted = extractArchive(uri, destination) { done, total ->
+                    updateProgress("Распаковка архива", done, total, 1)
+                }
                 resultDir = destination
 
                 val classFiles = destination.walkTopDown()
@@ -419,6 +518,7 @@ class MainActivity : Activity() {
                 javaDir.mkdirs()
 
                 setStatus("Декомпиляция ${classFiles.size} CLASS…")
+                updateProgress("Подготовка декомпиляции", 0, classFiles.size, 2)
 
                 var decompiled = 0
                 var errors = 0
@@ -516,15 +616,18 @@ class MainActivity : Activity() {
 
                                                 synchronized(this@MainActivity) {
                                                     decompiled++
+                                                    updateProgress("CFR · декомпиляция", decompiled + errors, classFiles.size, 2)
                                                 }
                                             } else {
                                                 synchronized(this@MainActivity) {
                                                     errors++
+                                                    updateProgress("CFR · декомпиляция", decompiled + errors, classFiles.size, 2)
                                                 }
                                             }
                                         } catch (_: Exception) {
                                             synchronized(this@MainActivity) {
                                                 errors++
+                                                updateProgress("CFR · декомпиляция", decompiled + errors, classFiles.size, 2)
                                             }
                                         }
                                     }
@@ -548,6 +651,8 @@ class MainActivity : Activity() {
                     }
                 }
 
+                updateProgress("CFR · завершено", classFiles.size, classFiles.size, 2)
+
                 // Второй движок: Vineflower. Результаты хранятся отдельно от CFR.
                 var vineflowerErrors = 0
                 var vineflowerErrorMessage = ""
@@ -561,6 +666,7 @@ class MainActivity : Activity() {
                 if (classFiles.isNotEmpty()) {
                     try {
                         setStatus("Vineflower: обработка ${classFiles.size} CLASS…")
+                        updateProgress("Vineflower · анализ", 0, classFiles.size, 3)
 
                         check(
                             vineflowerDir.mkdirs() || vineflowerDir.isDirectory
@@ -628,6 +734,8 @@ class MainActivity : Activity() {
                     0
                 }
 
+                updateProgress("Vineflower · завершено", classFiles.size, classFiles.size, 3)
+
                 // Третий движок: Procyon. Каждый CLASS обрабатывается отдельно.
                 var procyonCount = 0
                 var procyonErrors = 0
@@ -667,8 +775,9 @@ class MainActivity : Activity() {
                 classFiles.forEachIndexed { index, classFile ->
                     val openedProcyonJars = mutableListOf<JarFile>()
                     try {
-                        if (index % 25 == 0) {
+                        if (index % 5 == 0 || index == classFiles.lastIndex) {
                             setStatus("Procyon: ${index + 1}/${classFiles.size} CLASS…")
+                            updateProgress("Procyon · декомпиляция", index + 1, classFiles.size, 4)
                         }
 
                         // Android не предоставляет стандартный JDK ClasspathTypeLoader
@@ -764,13 +873,18 @@ class MainActivity : Activity() {
                     File(destination, "procyon_errors.txt").writeText(procyonErrorDetails.toString())
                 }
 
+                updateProgress("Procyon · завершено", classFiles.size, classFiles.size, 4)
+
                 // ASM: проверка структуры каждого class-файла без исполнения кода.
                 var asmOk = 0
                 var asmErrors = 0
                 val asmReport = File(destination, "asm_analysis.csv")
                 asmReport.bufferedWriter().use { out ->
                     out.appendLine("file,class_name,major_version,access,super_name,interfaces,fields,methods,status")
-                    classFiles.forEach { classFile ->
+                    classFiles.forEachIndexed { asmIndex, classFile ->
+                        if (asmIndex % 10 == 0 || asmIndex == classFiles.lastIndex) {
+                            updateProgress("ASM · проверка байткода", asmIndex + 1, classFiles.size, 5)
+                        }
                         val relative = classFile.relativeTo(destination).path
                             .replace(",", "_")
                         try {
@@ -810,6 +924,8 @@ class MainActivity : Activity() {
                         }
                     }
                 }
+
+                updateProgress("ASM · завершено", classFiles.size, classFiles.size, 5)
 
                 // Сопоставление результатов трёх декомпиляторов.
                 // Все исходные варианты сохраняются; decompiled_best содержит выбор эвристики.
@@ -1503,6 +1619,7 @@ class MainActivity : Activity() {
                     may remain. Original binary APK resources are preserved, not decoded.
                 """.trimIndent()
                 File(root, "recovery_report.txt").writeText(report)
+                finishProgress("Gradle-проект создан")
                 showResult(report + "\n\nПроект включён в следующий экспорт ZIP.")
                 setStatus("Gradle-проект создан")
                 runOnUiThread { exportButton.isEnabled = true }
@@ -1572,6 +1689,7 @@ class MainActivity : Activity() {
                     }
                 }
 
+                finishProgress("Экспорт завершён")
                 showResult(
                     """
                     ЭКСПОРТ ЗАВЕРШЁН
