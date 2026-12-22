@@ -95,6 +95,36 @@ jobs:
           android_jar = os.path.join(
               os.environ["ANDROID_HOME"], "platforms/android-35/android.jar"
           )
+          import base64
+
+          # Embed core Java class files directly in the app. Android's class loader
+          # does not expose ordinary Java resources from the APK as class resources.
+          with zipfile.ZipFile(android_jar) as src:
+              def encoded_class(name):
+                  try:
+                      return base64.b64encode(src.read(name)).decode("ascii")
+                  except KeyError:
+                      return ""
+
+              object_class = encoded_class("java/lang/Object.class")
+              class_class = encoded_class("java/lang/Class.class")
+              record_class = encoded_class("java/lang/Record.class")
+              if not object_class or not class_class:
+                  raise SystemExit("Required java.lang core class bytes are missing")
+              generated = (
+                  "package com.strobel.assembler.metadata;\\n"
+                  "final class AndroidCoreClassBytes {\\n"
+                  "  static final String OBJECT = \"" + object_class + "\";\\n"
+                  "  static final String CLASS = \"" + class_class + "\";\\n"
+                  "  static final String RECORD = \"" + record_class + "\";\\n"
+                  "  private AndroidCoreClassBytes() {}\\n"
+                  "}\\n"
+              )
+              java_dir = "app/src/main/java/com/strobel/assembler/metadata"
+              os.makedirs(java_dir, exist_ok=True)
+              with open(os.path.join(java_dir, "AndroidCoreClassBytes.java"), "w") as out:
+                  out.write(generated)
+
           with zipfile.ZipFile(android_jar) as src:
               names = [
                   name for name in src.namelist()
