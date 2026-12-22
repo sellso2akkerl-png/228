@@ -1057,7 +1057,7 @@ class MainActivity : Activity() {
                     }
                 }
 
-                updateProgress("ASM · завершено", classFiles.size, classFiles.size, if (runFullAnalysis) 5 else 3)
+                updateProgress("ASM · завершено", classFiles.size, classFiles.size, asmStage)
 
                 // Сопоставление результатов трёх декомпиляторов.
                 // Все исходные варианты сохраняются; decompiled_best содержит выбор эвристики.
