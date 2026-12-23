@@ -1636,6 +1636,8 @@ class MainActivity : Activity() {
                 val flaggedMethods = linkedMapOf<String, MutableSet<String>>()
                 val methodCategoryCounts = linkedMapOf<String, Int>()
                 val methodCategorySamples = linkedMapOf<String, MutableList<String>>()
+                val dynamicLinkageFindings = mutableListOf<String>()
+                var dynamicLinkageCount = 0
                 val sensitiveTerms = linkedMapOf(
                     "Подпись / целостность" to listOf("getPackageInfo", "getSigningInfo", "hasSigningCertificate", "MessageDigest", "digest", "checkSignatures"),
                     "Отладчик / среда выполнения" to listOf("isDebuggerConnected", "waitingForDebugger", "getprop", "Build.FINGERPRINT", "ro.debuggable"),
@@ -1667,7 +1669,26 @@ class MainActivity : Activity() {
                                     if (owner != node.name) calledClasses.add(targetClass)
                                 }
                             } else if (instruction is org.objectweb.asm.tree.InvokeDynamicInsnNode) {
-                                hits.getOrPut("invokedynamic (динамическое связывание)") { mutableListOf() }.add("invokedynamic ${instruction.name}${instruction.desc}")
+                                hits.getOrPut("invokedynamic (динамическое связывание)") { mutableListOf() }.add("invokedynamic \${instruction.name}\${instruction.desc}")
+                                dynamicLinkageCount++
+                                if (dynamicLinkageFindings.size < 240) {
+                                    val bootstrap = instruction.bsm
+                                    val bootstrapTarget = "\${bootstrap.owner.replace('/', '.') }.\${bootstrap.name}\${bootstrap.desc}"
+                                    val handleArgs = instruction.bsmArgs
+                                        .filterIsInstance<org.objectweb.asm.Handle>()
+                                        .map { handle -> "\${handle.owner.replace('/', '.') }.\${handle.name}\${handle.desc}" }
+                                    val typeArgs = instruction.bsmArgs
+                                        .filterIsInstance<org.objectweb.asm.Type>()
+                                        .map { type -> type.descriptor }
+                                    dynamicLinkageFindings.add(
+                                        "$sourceMethod\n" +
+                                            "    invokedynamic: \${instruction.name}\${instruction.desc}\n" +
+                                            "    bootstrap: $bootstrapTarget (tag=\${bootstrap.tag})\n" +
+                                            "    method-handle arguments: " +
+                                            (handleArgs.take(8).joinToString().ifBlank { "нет" }) +
+                                            if (typeArgs.isNotEmpty()) "\n    type arguments: \${typeArgs.take(8).joinToString()}" else ""
+                                    )
+                                }
                             }
                         }
                         if (calledClasses.isNotEmpty()) classLinks.getOrPut(classDisplay) { linkedSetOf() }.addAll(calledClasses)
@@ -1735,6 +1756,14 @@ class MainActivity : Activity() {
                         targets.take(12).forEach { appendLine("    → $it") }
                     }
                     if (methodLinks.size > 250) appendLine("Показаны первые 250 методов-источников; полный граф ограничен объёмом отчёта.")
+                    appendLine()
+                    appendLine("ДИНАМИЧЕСКОЕ СВЯЗЫВАНИЕ: BOOTSTRAP И METHOD HANDLE")
+                    appendLine("Инструкций invokedynamic: $dynamicLinkageCount")
+                    appendLine("Записей с bootstrap-контекстом: \${dynamicLinkageFindings.size}")
+                    if (dynamicLinkageFindings.isEmpty()) appendLine("Инструкции invokedynamic не найдены.")
+                    dynamicLinkageFindings.forEach { appendLine("• $it") }
+                    if (dynamicLinkageCount > dynamicLinkageFindings.size) appendLine("Показаны первые \${dynamicLinkageFindings.size} записей.")
+                    appendLine("Bootstrap-цели и method-handle аргументы — статические ссылки; это не доказывает фактическое выполнение.")
                     appendLine()
                     appendLine("КТО ВЫЗЫВАЕТ МЕТОДЫ С ИНДИКАТОРАМИ")
                     appendLine("Методов с релевантными вызовами: ${flaggedMethods.size}")
