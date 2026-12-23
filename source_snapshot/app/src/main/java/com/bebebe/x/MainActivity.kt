@@ -212,6 +212,10 @@ class MainActivity : Activity() {
             showStatistics()
         }
 
+        addButton(content, "Глубокий анализ защиты") {
+            analyzeProtection()
+        }
+
         addButton(content, "Сравнить два архива") {
             pickArchive(PICK_FIRST)
         }
@@ -1558,6 +1562,80 @@ class MainActivity : Activity() {
             }
         }
         return digest.digest()
+    }
+
+
+    private fun analyzeProtection() {
+        val root = resultDir
+        if (root == null || !root.isDirectory) {
+            showResult("Сначала выбери и обработай APK, JAR или ZIP.")
+            return
+        }
+        Thread {
+            try {
+                setStatus("Анализ механизмов защиты…")
+                val files = root.walkTopDown().filter { it.isFile }.toList()
+                val classes = files.filter { it.extension.equals("class", true) }
+                val indicators = linkedMapOf(
+                    "Обфускация имён" to 0,
+                    "Рефлексия / динамический вызов" to 0,
+                    "Динамическая загрузка классов" to 0,
+                    "Проверка отладки" to 0,
+                    "Проверка целостности / подписи" to 0,
+                    "Шифрование или упаковка строк" to 0,
+                    "Нативный код" to 0
+                )
+                val needles = linkedMapOf(
+                    "Рефлексия / динамический вызов" to listOf("java/lang/reflect", "java.lang.reflect", "MethodHandles", "invokedynamic"),
+                    "Динамическая загрузка классов" to listOf("DexClassLoader", "PathClassLoader", "URLClassLoader", "loadClass"),
+                    "Проверка отладки" to listOf("isDebuggerConnected", "waitingForDebugger", "ro.debuggable"),
+                    "Проверка целостности / подписи" to listOf("getSigningInfo", "GET_SIGNATURES", "MessageDigest", "PackageManager"),
+                    "Шифрование или упаковка строк" to listOf("javax/crypto/Cipher", "Cipher.getInstance", "Base64", "AES/GCM"),
+                    "Нативный код" to listOf("System.loadLibrary", "Runtime.load")
+                )
+                val samples = linkedMapOf<String, MutableList<String>>()
+                classes.forEach { file ->
+                    val raw = try { String(file.readBytes(), Charsets.ISO_8859_1) } catch (_: Exception) { "" }
+                    needles.forEach { (name, terms) ->
+                        if (terms.any { raw.contains(it, true) }) {
+                            indicators[name] = (indicators[name] ?: 0) + 1
+                            val list = samples.getOrPut(name) { mutableListOf() }
+                            if (list.size < 8) list.add(file.relativeTo(root).path)
+                        }
+                    }
+                    val shortName = file.nameWithoutExtension
+                    if (shortName.length <= 2 || shortName.matches(Regex("[IlO0-9_$]{1,3}"))) {
+                        indicators["Обфускация имён"] = (indicators["Обфускация имён"] ?: 0) + 1
+                        val list = samples.getOrPut("Обфускация имён") { mutableListOf() }
+                        if (list.size < 8) list.add(file.relativeTo(root).path)
+                    }
+                }
+                val report = buildString {
+                    appendLine("ГЛУБОКИЙ АНАЛИЗ ЗАЩИТЫ BEBEBE X 5.5.0")
+                    appendLine()
+                    appendLine("Файлов проверено: \${files.size}")
+                    appendLine("CLASS-файлов: \${classes.size}")
+                    appendLine()
+                    appendLine("НАЙДЕННЫЕ ПРИЗНАКИ (эвристическая оценка):")
+                    indicators.forEach { (name, count) ->
+                        appendLine("$name: $count классов")
+                        samples[name]?.forEach { appendLine("  • $it") }
+                    }
+                    appendLine()
+                    appendLine("ВАЖНО:")
+                    appendLine("Это статический поиск индикаторов, а не доказательство наличия защиты.")
+                    appendLine("Совпадения могут быть ложными; отсутствие совпадений не доказывает отсутствие защиты.")
+                    appendLine("Проверки лицензии, авторизации и целостности не изменялись.")
+                }
+                File(root, "protection_analysis_report.txt").writeText(report)
+                setStatus("Анализ защиты завершён")
+                showResult(report + "\n\nОтчёт сохранён: protection_analysis_report.txt")
+                runOnUiThread { exportButton.isEnabled = true }
+            } catch (e: Exception) {
+                setStatus("Ошибка анализа защиты")
+                showResult("Не удалось выполнить анализ защиты: " + e.message)
+            }
+        }.start()
     }
 
     private fun createRecoveredProject() {
