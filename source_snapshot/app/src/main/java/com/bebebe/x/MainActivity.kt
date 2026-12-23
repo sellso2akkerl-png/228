@@ -1630,6 +1630,14 @@ class MainActivity : Activity() {
                 }
 
                 val knownClassNames = parsedClasses.map { it.name }.toHashSet()
+                // Keep only call-graph edges whose exact owner/name/descriptor exists
+                // in the parsed archive; class-only matches can otherwise create phantom targets.
+                val knownMethodSignatures = parsedClasses.flatMap { node ->
+                    val owner = node.name.replace('/', '.')
+                    node.methods.map { method -> "$owner.${method.name}${method.desc}" }
+                }.toHashSet()
+                var unresolvedInternalMethodReferences = 0
+                val unresolvedInternalMethodSamples = linkedSetOf<String>()
                 val methodFindings = mutableListOf<String>()
                 val classLinks = linkedMapOf<String, MutableSet<String>>()
                 val methodLinks = linkedMapOf<String, MutableSet<String>>()
@@ -1670,7 +1678,15 @@ class MainActivity : Activity() {
                                 }
                                 if (knownClassNames.contains(owner)) {
                                     val targetClass = owner.replace('/', '.')
-                                    calledMethods.add("$targetClass.${instruction.name}${instruction.desc}")
+                                    val targetMethod = "$targetClass.${instruction.name}${instruction.desc}"
+                                    if (targetMethod in knownMethodSignatures) {
+                                        calledMethods.add(targetMethod)
+                                    } else {
+                                        unresolvedInternalMethodReferences++
+                                        if (unresolvedInternalMethodSamples.size < 20) {
+                                            unresolvedInternalMethodSamples.add("$sourceMethod -> $targetMethod")
+                                        }
+                                    }
                                     if (owner != node.name) calledClasses.add(targetClass)
                                 }
                             } else if (instruction is org.objectweb.asm.tree.InvokeDynamicInsnNode) {
@@ -1791,8 +1807,14 @@ class MainActivity : Activity() {
                     appendLine("ГРАФ ВЫЗОВОВ МЕЖДУ МЕТОДАМИ (только прямые ссылки на CLASS внутри набора)")
                     val methodEdgeCount = methodLinks.values.sumOf { it.size }
                     appendLine("Методов-источников: ${methodLinks.size}")
-                    appendLine("Прямых связей метод → метод: $methodEdgeCount")
+                    appendLine("Разрешённых прямых связей метод → метод: $methodEdgeCount")
+                    appendLine("Внутренних ссылок на отсутствующие/неразобранные сигнатуры: $unresolvedInternalMethodReferences")
+                    if (unresolvedInternalMethodSamples.isNotEmpty()) {
+                        appendLine("Примеры неразрешённых внутренних ссылок:")
+                        unresolvedInternalMethodSamples.forEach { appendLine("  • $it") }
+                    }
                     if (methodLinks.isEmpty()) appendLine("Внутренние прямые вызовы не обнаружены.")
+                    appendLine("Связь считается разрешённой только при совпадении владельца, имени и JVM-дескриптора метода.")
                     methodLinks.entries.take(250).forEach { (from, targets) ->
                         appendLine("• $from")
                         targets.take(12).forEach { appendLine("    → $it") }
