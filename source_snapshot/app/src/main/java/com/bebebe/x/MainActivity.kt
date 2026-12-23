@@ -1790,6 +1790,38 @@ class MainActivity : Activity() {
                         else -> "НИЗКАЯ: эвристический статический индикатор"
                     }
                 }
+                val classIncomingLinks = linkedMapOf<String, MutableSet<String>>()
+                classLinks.forEach { (from, targets) ->
+                    targets.forEach { target -> classIncomingLinks.getOrPut(target) { linkedSetOf() }.add(from) }
+                }
+                val methodsByClass = parsedClasses.associate { node -> node.name.replace('/', '.') to node.methods.size }
+                val flaggedMethodsByClass = flaggedMethods.entries.groupBy { it.key.substringBeforeLast('.', "") }
+                val classMapReport = buildString {
+                    appendLine("КАРТА КЛАССОВ И СТАТИЧЕСКИХ СВЯЗЕЙ")
+                    appendLine("Разобрано классов: ${parsedClasses.size}")
+                    appendLine("Классов с исходящими прямыми связями: ${classLinks.size}")
+                    appendLine("Классов, на которые ссылаются другие классы: ${classIncomingLinks.size}")
+                    appendLine("Метрики основаны только на разобранных JVM CLASS и прямых вызовах.")
+                    appendLine()
+                    parsedClasses.map { it.name.replace('/', '.') }.distinct().sorted().forEach { className ->
+                        val outgoing = classLinks[className].orEmpty().sorted()
+                        val incoming = classIncomingLinks[className].orEmpty().sorted()
+                        val flagged = flaggedMethodsByClass[className].orEmpty()
+                        val categories = flagged.flatMap { it.value }.toSortedSet()
+                        appendLine("КЛАСС: $className")
+                        appendLine("Методов в байткоде: ${methodsByClass[className] ?: 0}")
+                        appendLine("Методов с индикаторами: ${flagged.size}")
+                        appendLine("Категории: ${categories.joinToString().ifBlank { "нет" }}")
+                        appendLine("Прямые исходящие связи: ${outgoing.size}")
+                        outgoing.forEach { appendLine("  → $it") }
+                        appendLine("Прямые входящие связи: ${incoming.size}")
+                        incoming.forEach { appendLine("  ← $it") }
+                        if (outgoing.isEmpty() && incoming.isEmpty()) appendLine("Связи не обнаружены в пределах разобранного набора.")
+                        appendLine()
+                    }
+                    appendLine("Отсутствие отображённых связей не означает, что класс изолирован во время выполнения.")
+                    appendLine("Граф не охватывает гарантированно рефлексию, JNI, вызовы из DEX и внешних библиотек.")
+                }
                 val methodMapReport = buildString {
                     appendLine("КАРТА МЕТОДОВ С ИНДИКАТОРАМИ")
                     appendLine("Всего методов с индикаторами: ${flaggedMethods.size}")
@@ -1966,8 +1998,9 @@ class MainActivity : Activity() {
                 }
                 File(root, "protection_analysis_report.txt").writeText(report)
                 File(root, "protection_method_map.txt").writeText(methodMapReport)
+                File(root, "protection_class_map.txt").writeText(classMapReport)
                 setStatus("Глубокий анализ защиты завершён")
-                showResult(report + "\n\nОтчёты сохранены: protection_analysis_report.txt и protection_method_map.txt")
+                showResult(report + "\n\nОтчёты сохранены: protection_analysis_report.txt, protection_method_map.txt и protection_class_map.txt")
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Exception) {
                 setStatus("Ошибка анализа защиты")
