@@ -1698,7 +1698,8 @@ class MainActivity : Activity() {
                                             (handleArgs.take(8).joinToString().ifBlank { "нет" }) +
                                             if (typeArgs.isNotEmpty()) "\n    type arguments: ${typeArgs.take(8).joinToString()}" else ""
                                     )
-                                }                            }
+                                }
+                            }
                         }
                         if (calledClasses.isNotEmpty()) classLinks.getOrPut(classDisplay) { linkedSetOf() }.addAll(calledClasses)
                         if (calledMethods.isNotEmpty()) methodLinks[sourceMethod] = calledMethods
