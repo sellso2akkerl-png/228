@@ -1640,6 +1640,8 @@ class MainActivity : Activity() {
                 val bootstrapUsageCounts = linkedMapOf<String, Int>()
                 val bootstrapUsageSamples = linkedMapOf<String, MutableList<String>>()
                 val bootstrapUsageCallers = linkedMapOf<String, MutableSet<String>>()
+                val bootstrapArgumentKindCounts = linkedMapOf<String, Int>()
+                val bootstrapArgumentSamples = linkedMapOf<String, MutableList<String>>()
                 var dynamicLinkageCount = 0
                 val sensitiveTerms = linkedMapOf(
                     "Подпись / целостность" to listOf("getPackageInfo", "getSigningInfo", "hasSigningCertificate", "MessageDigest", "digest", "checkSignatures"),
@@ -1683,6 +1685,31 @@ class MainActivity : Activity() {
                                 if (bootstrapSamples.size < 8 && sourceMethod !in bootstrapSamples) {
                                     bootstrapSamples.add(sourceMethod)
                                 }
+                                instruction.bsmArgs.forEach { argument ->
+                                    val kind = when (argument) {
+                                        is org.objectweb.asm.Handle -> "Handle"
+                                        is org.objectweb.asm.Type -> "Type"
+                                        is org.objectweb.asm.ConstantDynamic -> "ConstantDynamic"
+                                        is String -> "String"
+                                        is Int -> "Int"
+                                        is Long -> "Long"
+                                        is Float -> "Float"
+                                        is Double -> "Double"
+                                        else -> argument?.javaClass?.simpleName ?: "null"
+                                    }
+                                    bootstrapArgumentKindCounts[kind] = (bootstrapArgumentKindCounts[kind] ?: 0) + 1
+                                    val samples = bootstrapArgumentSamples.getOrPut(kind) { mutableListOf() }
+                                    if (samples.size < 6) {
+                                        val description = when (argument) {
+                                            is org.objectweb.asm.Handle -> "${argument.owner.replace('/', '.') }.${argument.name}${argument.desc} (tag=${argument.tag})"
+                                            is org.objectweb.asm.Type -> argument.descriptor
+                                            is org.objectweb.asm.ConstantDynamic -> "${argument.name}:${argument.descriptor}; bootstrap=${argument.bootstrapMethod.owner.replace('/', '.') }.${argument.bootstrapMethod.name}; args=${argument.bootstrapMethodArgumentCount}"
+                                            is String -> argument.take(100)
+                                            else -> argument.toString()
+                                        }
+                                        if (description !in samples) samples.add(description)
+                                    }
+                                }
                                 if (dynamicLinkageFindings.size < 240) {
                                     val handleArgs = instruction.bsmArgs
                                         .filterIsInstance<org.objectweb.asm.Handle>()
@@ -1690,13 +1717,17 @@ class MainActivity : Activity() {
                                     val typeArgs = instruction.bsmArgs
                                         .filterIsInstance<org.objectweb.asm.Type>()
                                         .map { type -> type.descriptor }
+                                    val constantDynamicArgs = instruction.bsmArgs
+                                        .filterIsInstance<org.objectweb.asm.ConstantDynamic>()
+                                        .map { constant -> "${constant.name}:${constant.descriptor} (bootstrap=${constant.bootstrapMethod.owner.replace('/', '.') }.${constant.bootstrapMethod.name})" }
                                     dynamicLinkageFindings.add(
                                         "$sourceMethod\n" +
                                             "    invokedynamic: ${instruction.name}${instruction.desc}\n" +
                                             "    bootstrap: $bootstrapTarget (tag=${bootstrap.tag})\n" +
                                             "    method-handle arguments: " +
                                             (handleArgs.take(8).joinToString().ifBlank { "нет" }) +
-                                            if (typeArgs.isNotEmpty()) "\n    type arguments: ${typeArgs.take(8).joinToString()}" else ""
+                                            (if (typeArgs.isNotEmpty()) "\n    type arguments: ${typeArgs.take(8).joinToString()}" else "") +
+                                            (if (constantDynamicArgs.isNotEmpty()) "\n    ConstantDynamic arguments: ${constantDynamicArgs.take(8).joinToString()}" else "")
                                     )
                                 }
                             }
@@ -1782,6 +1813,17 @@ class MainActivity : Activity() {
                         bootstrapUsageSamples[target].orEmpty().forEach { sample -> appendLine("    вызывающий метод: $sample") }
                     }
                     if (bootstrapUsageCounts.size > 80) appendLine("Показаны первые 80 целей по числу вызовов.")
+                    appendLine()
+                    appendLine("СТАТИСТИКА АРГУМЕНТОВ BOOTSTRAP")
+                    val totalBootstrapArguments = bootstrapArgumentKindCounts.values.sum()
+                    appendLine("Всего аргументов bootstrap: $totalBootstrapArguments")
+                    appendLine("Уникальных типов аргументов: ${bootstrapArgumentKindCounts.size}")
+                    bootstrapArgumentKindCounts.entries.sortedByDescending { it.value }.forEach { (kind, count) ->
+                        appendLine("• $kind — $count")
+                        bootstrapArgumentSamples[kind].orEmpty().forEach { sample -> appendLine("    пример: $sample") }
+                    }
+                    appendLine("Статистика учитывает аргументы всех инструкций invokedynamic; примеры ограничены шестью на тип.")
+                    appendLine()
                     appendLine("Группировка отражает статические ссылки в байткоде, а не подтверждённое выполнение.")
                     appendLine("Bootstrap-цели и method-handle аргументы — статические ссылки; это не доказывает фактическое выполнение.")
                     appendLine()
