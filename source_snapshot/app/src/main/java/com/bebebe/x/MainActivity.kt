@@ -1574,58 +1574,96 @@ class MainActivity : Activity() {
         Thread {
             try {
                 setStatus("Анализ механизмов защиты…")
-                val files = root.walkTopDown().filter { it.isFile }.toList()
-                val classes = files.filter { it.extension.equals("class", true) }
+                val files = root.walkTopDown()
+                    .filter { it.isFile && it.name != "protection_analysis_report.txt" }
+                    .toList()
+                val codeFiles = files.filter {
+                    it.extension.equals("class", true) || it.extension.equals("dex", true)
+                }
                 val indicators = linkedMapOf(
-                    "Обфускация имён" to 0,
-                    "Рефлексия / динамический вызов" to 0,
-                    "Динамическая загрузка классов" to 0,
-                    "Проверка отладки" to 0,
-                    "Проверка целостности / подписи" to 0,
-                    "Шифрование или упаковка строк" to 0,
-                    "Нативный код" to 0
+                    "Рефлексия и динамические вызовы" to 0,
+                    "Динамическая загрузка кода" to 0,
+                    "Проверка отладки / эмулятора" to 0,
+                    "Проверка подписи / целостности" to 0,
+                    "Криптография и преобразование строк" to 0,
+                    "Нативные библиотеки и вызовы" to 0,
+                    "Сетевые обращения" to 0,
+                    "Признаки обфускации имён" to 0
                 )
                 val needles = linkedMapOf(
-                    "Рефлексия / динамический вызов" to listOf("java/lang/reflect", "java.lang.reflect", "MethodHandles", "invokedynamic"),
-                    "Динамическая загрузка классов" to listOf("DexClassLoader", "PathClassLoader", "URLClassLoader", "loadClass"),
-                    "Проверка отладки" to listOf("isDebuggerConnected", "waitingForDebugger", "ro.debuggable"),
-                    "Проверка целостности / подписи" to listOf("getSigningInfo", "GET_SIGNATURES", "MessageDigest", "PackageManager"),
-                    "Шифрование или упаковка строк" to listOf("javax/crypto/Cipher", "Cipher.getInstance", "Base64", "AES/GCM"),
-                    "Нативный код" to listOf("System.loadLibrary", "Runtime.load")
+                    "Рефлексия и динамические вызовы" to listOf(
+                        "java/lang/reflect", "java.lang.reflect", "MethodHandles", "invokedynamic"
+                    ),
+                    "Динамическая загрузка кода" to listOf(
+                        "DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader",
+                        "URLClassLoader", "loadClass"
+                    ),
+                    "Проверка отладки / эмулятора" to listOf(
+                        "isDebuggerConnected", "waitingForDebugger", "ro.debuggable",
+                        "goldfish", "ranchu", "Build.FINGERPRINT"
+                    ),
+                    "Проверка подписи / целостности" to listOf(
+                        "getSigningInfo", "GET_SIGNATURES", "SigningInfo",
+                        "MessageDigest", "PackageManager"
+                    ),
+                    "Криптография и преобразование строк" to listOf(
+                        "javax/crypto/Cipher", "Cipher.getInstance", "AES/GCM",
+                        "SecretKeySpec", "Base64"
+                    ),
+                    "Нативные библиотеки и вызовы" to listOf(
+                        "System.loadLibrary", "Runtime.load", " native "
+                    ),
+                    "Сетевые обращения" to listOf(
+                        "HttpURLConnection", "okhttp3", "java/net/Socket",
+                        "HttpsURLConnection", "WebSocket"
+                    )
                 )
                 val samples = linkedMapOf<String, MutableList<String>>()
-                classes.forEach { file ->
-                    val raw = try { String(file.readBytes(), Charsets.ISO_8859_1) } catch (_: Exception) { "" }
+                codeFiles.forEach { file ->
+                    val raw = try {
+                        String(file.readBytes(), Charsets.ISO_8859_1)
+                    } catch (_: Exception) {
+                        ""
+                    }
                     needles.forEach { (name, terms) ->
                         if (terms.any { raw.contains(it, true) }) {
                             indicators[name] = (indicators[name] ?: 0) + 1
                             val list = samples.getOrPut(name) { mutableListOf() }
-                            if (list.size < 8) list.add(file.relativeTo(root).path)
+                            if (list.size < 12) list.add(file.relativeTo(root).path)
                         }
                     }
-                    val shortName = file.nameWithoutExtension
-                    if (shortName.length <= 2 || shortName.matches(Regex("[IlO0-9_$]{1,3}"))) {
-                        indicators["Обфускация имён"] = (indicators["Обфускация имён"] ?: 0) + 1
-                        val list = samples.getOrPut("Обфускация имён") { mutableListOf() }
-                        if (list.size < 8) list.add(file.relativeTo(root).path)
+                    if (file.extension.equals("class", true)) {
+                        val shortName = file.nameWithoutExtension
+                        if (shortName.length <= 2 ||
+                            shortName.matches(Regex("[IlO0-9_$]{1,3}"))) {
+                            indicators["Признаки обфускации имён"] =
+                                (indicators["Признаки обфускации имён"] ?: 0) + 1
+                            val list = samples.getOrPut("Признаки обфускации имён") {
+                                mutableListOf()
+                            }
+                            if (list.size < 12) list.add(file.relativeTo(root).path)
+                        }
                     }
                 }
                 val report = buildString {
-                    appendLine("ГЛУБОКИЙ АНАЛИЗ ЗАЩИТЫ BEBEBE X 5.5.0")
+                    appendLine("АНАЛИЗ ЗАЩИТЫ BEBEBE X 5.5.0")
                     appendLine()
-                    appendLine("Файлов проверено: \${files.size}")
-                    appendLine("CLASS-файлов: \${classes.size}")
+                    appendLine("Всего файлов: ${files.size}")
+                    appendLine("Файлов кода CLASS/DEX: ${codeFiles.size}")
+                    appendLine("CLASS: ${codeFiles.count { it.extension.equals("class", true) }}")
+                    appendLine("DEX: ${codeFiles.count { it.extension.equals("dex", true) }}")
                     appendLine()
-                    appendLine("НАЙДЕННЫЕ ПРИЗНАКИ (эвристическая оценка):")
+                    appendLine("ИНДИКАТОРЫ (число файлов с совпадениями):")
                     indicators.forEach { (name, count) ->
-                        appendLine("$name: $count классов")
+                        appendLine("$name: $count")
                         samples[name]?.forEach { appendLine("  • $it") }
                     }
                     appendLine()
-                    appendLine("ВАЖНО:")
-                    appendLine("Это статический поиск индикаторов, а не доказательство наличия защиты.")
-                    appendLine("Совпадения могут быть ложными; отсутствие совпадений не доказывает отсутствие защиты.")
-                    appendLine("Проверки лицензии, авторизации и целостности не изменялись.")
+                    appendLine("ИНТЕРПРЕТАЦИЯ")
+                    appendLine("Это эвристический статический анализ строк в CLASS/DEX, а не полноценное распознавание защит.")
+                    appendLine("Совпадение может быть обычной функцией приложения, а отсутствие совпадений не доказывает отсутствие механизма.")
+                    appendLine("Для подтверждения нужны разбор контекста вызовов и ручная проверка найденных классов.")
+                    appendLine("Лицензирование, авторизация и проверки целостности не изменялись.")
                 }
                 File(root, "protection_analysis_report.txt").writeText(report)
                 setStatus("Анализ защиты завершён")
