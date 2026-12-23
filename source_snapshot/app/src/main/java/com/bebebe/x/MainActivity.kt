@@ -1639,6 +1639,7 @@ class MainActivity : Activity() {
                 val dynamicLinkageFindings = mutableListOf<String>()
                 val bootstrapUsageCounts = linkedMapOf<String, Int>()
                 val bootstrapUsageSamples = linkedMapOf<String, MutableList<String>>()
+                val bootstrapUsageCallers = linkedMapOf<String, MutableSet<String>>()
                 var dynamicLinkageCount = 0
                 val sensitiveTerms = linkedMapOf(
                     "Подпись / целостность" to listOf("getPackageInfo", "getSigningInfo", "hasSigningCertificate", "MessageDigest", "digest", "checkSignatures"),
@@ -1673,15 +1674,19 @@ class MainActivity : Activity() {
                             } else if (instruction is org.objectweb.asm.tree.InvokeDynamicInsnNode) {
                                 hits.getOrPut("invokedynamic (динамическое связывание)") { mutableListOf() }.add("invokedynamic ${instruction.name}${instruction.desc}")
                                 dynamicLinkageCount++
+                                val bootstrap = instruction.bsm
+                                val bootstrapTarget = "${bootstrap.owner.replace('/', '.') }.${bootstrap.name}${bootstrap.desc}"
+                                bootstrapUsageCounts[bootstrapTarget] = (bootstrapUsageCounts[bootstrapTarget] ?: 0) + 1
+                                val callers = bootstrapUsageCallers.getOrPut(bootstrapTarget) { linkedSetOf() }
+                                callers.add(sourceMethod)
+                                val bootstrapSamples = bootstrapUsageSamples.getOrPut(bootstrapTarget) { mutableListOf() }
+                                if (bootstrapSamples.size < 8 && sourceMethod !in bootstrapSamples) {
+                                    bootstrapSamples.add(sourceMethod)
+                                }
                                 if (dynamicLinkageFindings.size < 240) {
-                                    val bootstrap = instruction.bsm
-                                    val bootstrapTarget = "${bootstrap.owner.replace('/', '.')}.${bootstrap.name}${bootstrap.desc}"
-                                    bootstrapUsageCounts[bootstrapTarget] = (bootstrapUsageCounts[bootstrapTarget] ?: 0) + 1
-                                    val bootstrapSamples = bootstrapUsageSamples.getOrPut(bootstrapTarget) { mutableListOf() }
-                                    if (bootstrapSamples.size < 8) bootstrapSamples.add(sourceMethod)
                                     val handleArgs = instruction.bsmArgs
                                         .filterIsInstance<org.objectweb.asm.Handle>()
-                                        .map { handle -> "${handle.owner.replace('/', '.')}.${handle.name}${handle.desc}" }
+                                        .map { handle -> "${handle.owner.replace('/', '.') }.${handle.name}${handle.desc}" }
                                     val typeArgs = instruction.bsmArgs
                                         .filterIsInstance<org.objectweb.asm.Type>()
                                         .map { type -> type.descriptor }
@@ -1693,8 +1698,7 @@ class MainActivity : Activity() {
                                             (handleArgs.take(8).joinToString().ifBlank { "нет" }) +
                                             if (typeArgs.isNotEmpty()) "\n    type arguments: ${typeArgs.take(8).joinToString()}" else ""
                                     )
-                                }
-                            }
+                                }                            }
                         }
                         if (calledClasses.isNotEmpty()) classLinks.getOrPut(classDisplay) { linkedSetOf() }.addAll(calledClasses)
                         if (calledMethods.isNotEmpty()) methodLinks[sourceMethod] = calledMethods
@@ -1772,7 +1776,8 @@ class MainActivity : Activity() {
                     appendLine("ГРУППИРОВКА BOOTSTRAP-ЦЕЛЕЙ")
                     appendLine("Уникальных bootstrap-целей: ${bootstrapUsageCounts.size}")
                     bootstrapUsageCounts.entries.sortedByDescending { it.value }.take(80).forEach { (target, count) ->
-                        appendLine("• $target — вызовов: $count")
+                        val uniqueCallerCount = bootstrapUsageCallers[target]?.size ?: 0
+                        appendLine("• $target — вызовов: $count; уникальных вызывающих методов: $uniqueCallerCount")
                         bootstrapUsageSamples[target].orEmpty().forEach { sample -> appendLine("    вызывающий метод: $sample") }
                     }
                     if (bootstrapUsageCounts.size > 80) appendLine("Показаны первые 80 целей по числу вызовов.")
