@@ -1611,7 +1611,7 @@ class MainActivity : Activity() {
                         )
                         parsedClasses.add(node)
                     } catch (e: Exception) {
-                        if (parseErrors.size < 20) parseErrors.add("\${file.relativeTo(root).path}: \${e.javaClass.simpleName}")
+                        if (parseErrors.size < 20) parseErrors.add("${file.relativeTo(root).path}: ${e.javaClass.simpleName}")
                     }
                     val raw = try { String(file.readBytes(), Charsets.ISO_8859_1) } catch (_: Exception) { "" }
                     needles.forEach { (name, terms) ->
@@ -1659,7 +1659,7 @@ class MainActivity : Activity() {
                                 }
                                 if (knownClassNames.contains(owner) && owner != node.name) calledClasses.add(owner.replace('/', '.'))
                             } else if (instruction is org.objectweb.asm.tree.InvokeDynamicInsnNode) {
-                                hits.getOrPut("Рефлексия / invokedynamic") { mutableListOf() }.add("invokedynamic \${instruction.name}\${instruction.desc}")
+                                hits.getOrPut("Рефлексия / invokedynamic") { mutableListOf() }.add("invokedynamic ${instruction.name}${instruction.desc}")
                             }
                         }
                         if (calledClasses.isNotEmpty()) classLinks.getOrPut(classDisplay) { linkedSetOf() }.addAll(calledClasses)
@@ -1667,10 +1667,10 @@ class MainActivity : Activity() {
                             methodCategoryCounts[category] = (methodCategoryCounts[category] ?: 0) + 1
                             val categorySamples = methodCategorySamples.getOrPut(category) { mutableListOf() }
                             if (categorySamples.size < 20) categorySamples.add(
-                                "$classDisplay.\${method.name}\${method.desc} -> " + targets.distinct().take(4).joinToString()
+                                "$classDisplay.${method.name}${method.desc} -> " + targets.distinct().take(4).joinToString()
                             )
                             if (methodFindings.size < 120) methodFindings.add(
-                                "[$category] $classDisplay.\${method.name}\${method.desc}\n" +
+                                "[$category] $classDisplay.${method.name}${method.desc}\n" +
                                     "    Вызовы: " + targets.distinct().take(8).joinToString()
                             )
                         }
@@ -1680,12 +1680,12 @@ class MainActivity : Activity() {
                 val report = buildString {
                     appendLine("АНАЛИЗ ЗАЩИТЫ BEBEBE X 5.5.0")
                     appendLine()
-                    appendLine("Всего файлов: \${files.size}")
-                    appendLine("Файлов кода CLASS/DEX: \${classFiles.size + dexFiles.size}")
-                    appendLine("CLASS: \${classFiles.size}")
-                    appendLine("DEX: \${dexFiles.size}")
-                    appendLine("Успешно разобрано CLASS: \${parsedClasses.size}")
-                    appendLine("Ошибок разбора CLASS: \${parseErrors.size}")
+                    appendLine("Всего файлов: ${files.size}")
+                    appendLine("Файлов кода CLASS/DEX: ${classFiles.size + dexFiles.size}")
+                    appendLine("CLASS: ${classFiles.size}")
+                    appendLine("DEX: ${dexFiles.size}")
+                    appendLine("Успешно разобрано CLASS: ${parsedClasses.size}")
+                    appendLine("Ошибок разбора CLASS: ${parseErrors.size}")
                     appendLine()
                     appendLine("ИНДИКАТОРЫ (эвристические совпадения по файлам):")
                     indicators.forEach { (name, count) ->
@@ -1705,7 +1705,7 @@ class MainActivity : Activity() {
                     methodFindings.forEach { appendLine(it) }
                     appendLine()
                     appendLine("СВЯЗИ МЕЖДУ КЛАССАМИ (по прямым вызовам)")
-                    appendLine("Классов с исходящими связями: \${classLinks.size}")
+                    appendLine("Классов с исходящими связями: ${classLinks.size}")
                     classLinks.entries.take(80).forEach { (from, targets) ->
                         appendLine("• $from")
                         targets.take(12).forEach { appendLine("    → $it") }
@@ -1868,7 +1868,7 @@ class MainActivity : Activity() {
                     Generated from the selected archive by BEBEBE X.
 
                     Java source files copied: $javaCopied
-                    JAR dependencies copied to app/libs: \${jarFiles.size}
+                    JAR dependencies copied to app/libs: ${jarFiles.size}
                     Raw assets copied: $assetCount
 
                     ## Build
@@ -1927,7 +1927,7 @@ class MainActivity : Activity() {
 
                     Project folder: recovered_project/
                     Java source files copied: $javaCopied
-                    JAR dependencies copied: \${jarFiles.size}
+                    JAR dependencies copied: ${jarFiles.size}
                     Assets copied: $assetCount
 
                     A real Gradle build requires JDK 17 and Android SDK 35.
