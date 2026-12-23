@@ -1763,11 +1763,12 @@ class MainActivity : Activity() {
                     appendLine("Успешно разобрано CLASS: ${parsedClasses.size}")
                     appendLine("Ошибок разбора CLASS: ${parseErrors.size}")
                     appendLine()
-                    appendLine("ИНДИКАТОРЫ (эвристические совпадения по файлам):")
+                    appendLine("ИНДИКАТОРЫ (эвристические совпадения по сырым строкам CLASS):")
                     indicators.forEach { (name, count) ->
-                        appendLine("$name: $count")
+                        appendLine("$name: $count файлов")
                         samples[name]?.forEach { appendLine("  • $it") }
                     }
+                    appendLine("Примечание: это поиск текстовых фрагментов в constant pool, а не подсчёт инструкций вызова.")
                     appendLine()
                     appendLine("МЕТОДЫ С РЕЛЕВАНТНЫМИ ВЫЗОВАМИ (ASM)")
                     if (methodCategoryCounts.isEmpty()) appendLine("Совпадений по инструкциям вызова не найдено.")
