@@ -1637,6 +1637,8 @@ class MainActivity : Activity() {
                 val methodCategoryCounts = linkedMapOf<String, Int>()
                 val methodCategorySamples = linkedMapOf<String, MutableList<String>>()
                 val dynamicLinkageFindings = mutableListOf<String>()
+                val bootstrapUsageCounts = linkedMapOf<String, Int>()
+                val bootstrapUsageSamples = linkedMapOf<String, MutableList<String>>()
                 var dynamicLinkageCount = 0
                 val sensitiveTerms = linkedMapOf(
                     "Подпись / целостность" to listOf("getPackageInfo", "getSigningInfo", "hasSigningCertificate", "MessageDigest", "digest", "checkSignatures"),
@@ -1674,6 +1676,9 @@ class MainActivity : Activity() {
                                 if (dynamicLinkageFindings.size < 240) {
                                     val bootstrap = instruction.bsm
                                     val bootstrapTarget = "${bootstrap.owner.replace('/', '.')}.${bootstrap.name}${bootstrap.desc}"
+                                    bootstrapUsageCounts[bootstrapTarget] = (bootstrapUsageCounts[bootstrapTarget] ?: 0) + 1
+                                    val bootstrapSamples = bootstrapUsageSamples.getOrPut(bootstrapTarget) { mutableListOf() }
+                                    if (bootstrapSamples.size < 8) bootstrapSamples.add(sourceMethod)
                                     val handleArgs = instruction.bsmArgs
                                         .filterIsInstance<org.objectweb.asm.Handle>()
                                         .map { handle -> "${handle.owner.replace('/', '.')}.${handle.name}${handle.desc}" }
@@ -1763,6 +1768,15 @@ class MainActivity : Activity() {
                     if (dynamicLinkageFindings.isEmpty()) appendLine("Инструкции invokedynamic не найдены.")
                     dynamicLinkageFindings.forEach { appendLine("• $it") }
                     if (dynamicLinkageCount > dynamicLinkageFindings.size) appendLine("Показаны первые ${dynamicLinkageFindings.size} записей.")
+                    appendLine()
+                    appendLine("ГРУППИРОВКА BOOTSTRAP-ЦЕЛЕЙ")
+                    appendLine("Уникальных bootstrap-целей: ${bootstrapUsageCounts.size}")
+                    bootstrapUsageCounts.entries.sortedByDescending { it.value }.take(80).forEach { (target, count) ->
+                        appendLine("• $target — вызовов: $count")
+                        bootstrapUsageSamples[target].orEmpty().forEach { sample -> appendLine("    вызывающий метод: $sample") }
+                    }
+                    if (bootstrapUsageCounts.size > 80) appendLine("Показаны первые 80 целей по числу вызовов.")
+                    appendLine("Группировка отражает статические ссылки в байткоде, а не подтверждённое выполнение.")
                     appendLine("Bootstrap-цели и method-handle аргументы — статические ссылки; это не доказывает фактическое выполнение.")
                     appendLine()
                     appendLine("КТО ВЫЗЫВАЕТ МЕТОДЫ С ИНДИКАТОРАМИ")
