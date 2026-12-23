@@ -1633,6 +1633,7 @@ class MainActivity : Activity() {
                 val methodFindings = mutableListOf<String>()
                 val classLinks = linkedMapOf<String, MutableSet<String>>()
                 val methodLinks = linkedMapOf<String, MutableSet<String>>()
+                val flaggedMethods = linkedMapOf<String, MutableSet<String>>()
                 val methodCategoryCounts = linkedMapOf<String, Int>()
                 val methodCategorySamples = linkedMapOf<String, MutableList<String>>()
                 val sensitiveTerms = linkedMapOf(
@@ -1672,6 +1673,7 @@ class MainActivity : Activity() {
                         if (calledClasses.isNotEmpty()) classLinks.getOrPut(classDisplay) { linkedSetOf() }.addAll(calledClasses)
                         if (calledMethods.isNotEmpty()) methodLinks[sourceMethod] = calledMethods
                         hits.forEach { (category, targets) ->
+                            flaggedMethods.getOrPut(sourceMethod) { linkedSetOf() }.add(category)
                             methodCategoryCounts[category] = (methodCategoryCounts[category] ?: 0) + 1
                             val categorySamples = methodCategorySamples.getOrPut(category) { mutableListOf() }
                             if (categorySamples.size < 20) categorySamples.add(
@@ -1685,6 +1687,10 @@ class MainActivity : Activity() {
                     }
                 }
 
+                val incomingCalls = linkedMapOf<String, MutableSet<String>>()
+                methodLinks.forEach { (caller, targets) ->
+                    targets.forEach { target -> incomingCalls.getOrPut(target) { linkedSetOf() }.add(caller) }
+                }
                 val report = buildString {
                     appendLine("АНАЛИЗ ЗАЩИТЫ BEBEBE X 5.5.0")
                     appendLine()
@@ -1729,6 +1735,25 @@ class MainActivity : Activity() {
                         targets.take(12).forEach { appendLine("    → $it") }
                     }
                     if (methodLinks.size > 250) appendLine("Показаны первые 250 методов-источников; полный граф ограничен объёмом отчёта.")
+                    appendLine()
+                    appendLine("КТО ВЫЗЫВАЕТ МЕТОДЫ С ИНДИКАТОРАМИ")
+                    appendLine("Методов с релевантными вызовами: ${flaggedMethods.size}")
+                    var callerRows = 0
+                    flaggedMethods.entries.forEach { (target, categories) ->
+                        if (callerRows >= 100) return@forEach
+                        val callers = incomingCalls[target].orEmpty()
+                        appendLine("• [${categories.joinToString()}] $target")
+                        if (callers.isEmpty()) appendLine("    Внутренние прямые вызывающие методы не найдены.")
+                        else callers.take(6).forEach { appendLine("    ← $it") }
+                        callerRows++
+                    }
+                    if (flaggedMethods.size > 100) appendLine("Показаны первые 100 методов с индикаторами.")
+                    appendLine()
+                    appendLine("ОЦЕНКА ДОСТОВЕРНОСТИ НАХОДОК")
+                    appendLine("Высокая: явные API проверки подписи/сертификатов или debugger-check (совпадений: ${methodCategoryCounts["Подпись / целостность"] ?: 0} и ${methodCategoryCounts["Отладчик / среда выполнения"] ?: 0}).")
+                    appendLine("Средняя: динамическая загрузка, криптографические API, рефлексия и сетевые вызовы — назначение зависит от контекста.")
+                    appendLine("Низкая: invokedynamic, общие системные свойства и отдельный MessageDigest без подтверждённой проверки результата.")
+                    appendLine("Оценка описывает силу статического признака, а не вероятность вредоносности или факт срабатывания.")
                     appendLine()
                     appendLine("ОГРАНИЧЕНИЯ")
                     appendLine("Это статический анализ инструкций JVM CLASS через ASM и эвристический поиск строк.")
