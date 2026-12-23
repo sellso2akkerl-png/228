@@ -1632,6 +1632,7 @@ class MainActivity : Activity() {
                 val knownClassNames = parsedClasses.map { it.name }.toHashSet()
                 val methodFindings = mutableListOf<String>()
                 val classLinks = linkedMapOf<String, MutableSet<String>>()
+                val methodLinks = linkedMapOf<String, MutableSet<String>>()
                 val methodCategoryCounts = linkedMapOf<String, Int>()
                 val methodCategorySamples = linkedMapOf<String, MutableList<String>>()
                 val sensitiveTerms = linkedMapOf(
@@ -1648,6 +1649,8 @@ class MainActivity : Activity() {
                     node.methods.forEach { method ->
                         val hits = linkedMapOf<String, MutableList<String>>()
                         val calledClasses = linkedSetOf<String>()
+                        val sourceMethod = "$classDisplay.${method.name}${method.desc}"
+                        val calledMethods = linkedSetOf<String>()
                         method.instructions?.toArray()?.forEach { instruction ->
                             if (instruction is org.objectweb.asm.tree.MethodInsnNode) {
                                 val owner = instruction.owner
@@ -1657,12 +1660,17 @@ class MainActivity : Activity() {
                                         hits.getOrPut(category) { mutableListOf() }.add(target)
                                     }
                                 }
-                                if (knownClassNames.contains(owner) && owner != node.name) calledClasses.add(owner.replace('/', '.'))
+                                if (knownClassNames.contains(owner)) {
+                                    val targetClass = owner.replace('/', '.')
+                                    calledMethods.add("$targetClass.${instruction.name}${instruction.desc}")
+                                    if (owner != node.name) calledClasses.add(targetClass)
+                                }
                             } else if (instruction is org.objectweb.asm.tree.InvokeDynamicInsnNode) {
-                                hits.getOrPut("Рефлексия / invokedynamic") { mutableListOf() }.add("invokedynamic ${instruction.name}${instruction.desc}")
+                                hits.getOrPut("invokedynamic (динамическое связывание)") { mutableListOf() }.add("invokedynamic ${instruction.name}${instruction.desc}")
                             }
                         }
                         if (calledClasses.isNotEmpty()) classLinks.getOrPut(classDisplay) { linkedSetOf() }.addAll(calledClasses)
+                        if (calledMethods.isNotEmpty()) methodLinks[sourceMethod] = calledMethods
                         hits.forEach { (category, targets) ->
                             methodCategoryCounts[category] = (methodCategoryCounts[category] ?: 0) + 1
                             val categorySamples = methodCategorySamples.getOrPut(category) { mutableListOf() }
@@ -1710,6 +1718,17 @@ class MainActivity : Activity() {
                         appendLine("• $from")
                         targets.take(12).forEach { appendLine("    → $it") }
                     }
+                    appendLine()
+                    appendLine("ГРАФ ВЫЗОВОВ МЕЖДУ МЕТОДАМИ (только прямые ссылки на CLASS внутри набора)")
+                    val methodEdgeCount = methodLinks.values.sumOf { it.size }
+                    appendLine("Методов-источников: ${methodLinks.size}")
+                    appendLine("Прямых связей метод → метод: $methodEdgeCount")
+                    if (methodLinks.isEmpty()) appendLine("Внутренние прямые вызовы не обнаружены.")
+                    methodLinks.entries.take(250).forEach { (from, targets) ->
+                        appendLine("• $from")
+                        targets.take(12).forEach { appendLine("    → $it") }
+                    }
+                    if (methodLinks.size > 250) appendLine("Показаны первые 250 методов-источников; полный граф ограничен объёмом отчёта.")
                     appendLine()
                     appendLine("ОГРАНИЧЕНИЯ")
                     appendLine("Это статический анализ инструкций JVM CLASS через ASM и эвристический поиск строк.")
