@@ -1683,7 +1683,7 @@ class MainActivity : Activity() {
                                     dynamicLinkageFindings.add(
                                         "$sourceMethod\n" +
                                             "    invokedynamic: ${instruction.name}${instruction.desc}\n" +
-                                            "    bootstrap: $bootstrapTarget (tag=\${bootstrap.tag})\n" +
+                                            "    bootstrap: $bootstrapTarget (tag=${bootstrap.tag})\n" +
                                             "    method-handle arguments: " +
                                             (handleArgs.take(8).joinToString().ifBlank { "нет" }) +
                                             if (typeArgs.isNotEmpty()) "\n    type arguments: ${typeArgs.take(8).joinToString()}" else ""
