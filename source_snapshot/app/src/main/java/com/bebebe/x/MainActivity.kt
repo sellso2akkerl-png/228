@@ -1795,8 +1795,32 @@ class MainActivity : Activity() {
                     appendLine("Всего методов с индикаторами: ${flaggedMethods.size}")
                     appendLine("Связи — только прямые разрешённые ссылки JVM CLASS.")
                     appendLine()
+                    appendLine("СВОДКА ПО КАТЕГОРИЯМ")
+                    methodCategoryCounts.entries.sortedByDescending { it.value }.forEach { (category, count) ->
+                        appendLine("• $category: $count методов")
+                    }
+                    val packageSummary = flaggedMethods.keys.groupingBy { method ->
+                        method.substringBeforeLast('.', "").substringBeforeLast('.', "<без пакета>")
+                    }.eachCount().toList().sortedByDescending { it.second }
+                    appendLine()
+                    appendLine("ПАКЕТЫ С НАХОДКАМИ")
+                    appendLine("Пакетов с отмеченными методами: ${packageSummary.size}")
+                    packageSummary.take(100).forEach { (pkg, count) ->
+                        appendLine("• $pkg — методов с индикаторами: $count")
+                    }
+                    appendLine()
+                    appendLine("МЕТОДЫ С НАИБОЛЬШИМ ЧИСЛОМ ВХОДЯЩИХ СВЯЗЕЙ")
+                    val mostCalled = flaggedMethods.keys.map { target ->
+                        target to incomingCalls[target].orEmpty().size
+                    }.sortedByDescending { it.second }.take(30)
+                    if (mostCalled.isEmpty()) appendLine("Нет методов с индикаторами.")
+                    mostCalled.forEach { (target, count) ->
+                        appendLine("• $target — прямых вызывающих: $count")
+                    }
+                    appendLine()
                     flaggedMethods.entries.sortedBy { it.key }.forEach { (target, categories) ->
                         val callers = incomingCalls[target].orEmpty().sorted()
+                        val outgoing = methodLinks[target].orEmpty().size
                         val owner = target.substringBeforeLast('.', "")
                         val relatedClasses = linkedSetOf<String>()
                         if (owner.isNotBlank()) {
@@ -1809,6 +1833,7 @@ class MainActivity : Activity() {
                         appendLine("КАТЕГОРИИ: ${categories.joinToString()}")
                         appendLine("ДОСТОВЕРНОСТЬ: ${confidenceFor(categories)}")
                         appendLine("ПРЯМЫЕ ВЫЗЫВАЮЩИЕ: ${callers.size}")
+                        appendLine("РАЗРЕШЁННЫЕ ИСХОДЯЩИЕ ВЫЗОВЫ: $outgoing")
                         if (callers.isEmpty()) appendLine("  Не найдены среди разрешённых внутренних ссылок.")
                         else callers.forEach { appendLine("  ← $it") }
                         appendLine("СВЯЗАННЫЕ КЛАССЫ ПО ПРЯМЫМ ВЫЗОВАМ: ${relatedClasses.size}")
