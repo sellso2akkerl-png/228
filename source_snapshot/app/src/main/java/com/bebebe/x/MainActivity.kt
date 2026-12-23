@@ -1636,7 +1636,12 @@ class MainActivity : Activity() {
                     val owner = node.name.replace('/', '.')
                     node.methods.map { method -> "$owner.${method.name}${method.desc}" }
                 }.toHashSet()
+                val knownMethodNamesByOwner = parsedClasses.associate { node ->
+                    node.name to node.methods.map { it.name }.toSet()
+                }
                 var unresolvedInternalMethodReferences = 0
+                var unresolvedMissingMethodName = 0
+                var unresolvedDescriptorMismatch = 0
                 val unresolvedInternalMethodSamples = linkedSetOf<String>()
                 val methodFindings = mutableListOf<String>()
                 val classLinks = linkedMapOf<String, MutableSet<String>>()
@@ -1683,7 +1688,12 @@ class MainActivity : Activity() {
                                         calledMethods.add(targetMethod)
                                     } else {
                                         unresolvedInternalMethodReferences++
-                                        if (unresolvedInternalMethodSamples.size < 20) {
+                                        if (instruction.name in knownMethodNamesByOwner[owner].orEmpty()) {
+                                            unresolvedDescriptorMismatch++
+                                        } else {
+                                            unresolvedMissingMethodName++
+                                        }
+                                        if (unresolvedInternalMethodSamples.size < 40) {
                                             unresolvedInternalMethodSamples.add("$sourceMethod -> $targetMethod")
                                         }
                                     }
@@ -1769,6 +1779,45 @@ class MainActivity : Activity() {
                 methodLinks.forEach { (caller, targets) ->
                     targets.forEach { target -> incomingCalls.getOrPut(target) { linkedSetOf() }.add(caller) }
                 }
+                fun confidenceFor(categories: Set<String>): String {
+                    return when {
+                        categories.any { it == "Подпись / целостность" || it == "Отладчик / среда выполнения" } ->
+                            "СРЕДНЯЯ: найден вызов профильного API; назначение нужно подтвердить контекстом"
+                        categories.any { it == "Динамическая загрузка" || it == "Рефлексия" || it == "Криптография" || it == "Сеть / телеметрия" } ->
+                            "НИЗКАЯ–СРЕДНЯЯ: API может использоваться для обычной функциональности"
+                        categories.any { it.contains("invokedynamic") } ->
+                            "НИЗКАЯ: динамическое связывание само по себе не доказывает проверку защиты"
+                        else -> "НИЗКАЯ: эвристический статический индикатор"
+                    }
+                }
+                val methodMapReport = buildString {
+                    appendLine("КАРТА МЕТОДОВ С ИНДИКАТОРАМИ")
+                    appendLine("Всего методов с индикаторами: ${flaggedMethods.size}")
+                    appendLine("Связи — только прямые разрешённые ссылки JVM CLASS.")
+                    appendLine()
+                    flaggedMethods.entries.sortedBy { it.key }.forEach { (target, categories) ->
+                        val callers = incomingCalls[target].orEmpty().sorted()
+                        val owner = target.substringBeforeLast('.', "")
+                        val relatedClasses = linkedSetOf<String>()
+                        if (owner.isNotBlank()) {
+                            classLinks[owner]?.let { relatedClasses.addAll(it) }
+                            classLinks.forEach { (from, targets) ->
+                                if (owner in targets) relatedClasses.add(from)
+                            }
+                        }
+                        appendLine("МЕТОД: $target")
+                        appendLine("КАТЕГОРИИ: ${categories.joinToString()}")
+                        appendLine("ДОСТОВЕРНОСТЬ: ${confidenceFor(categories)}")
+                        appendLine("ПРЯМЫЕ ВЫЗЫВАЮЩИЕ: ${callers.size}")
+                        if (callers.isEmpty()) appendLine("  Не найдены среди разрешённых внутренних ссылок.")
+                        else callers.forEach { appendLine("  ← $it") }
+                        appendLine("СВЯЗАННЫЕ КЛАССЫ ПО ПРЯМЫМ ВЫЗОВАМ: ${relatedClasses.size}")
+                        relatedClasses.sorted().forEach { appendLine("  • $it") }
+                        appendLine()
+                    }
+                    appendLine("Ограничение: отсутствие вызывающего в графе не означает, что метод недостижим.")
+                    appendLine("Рефлексия, JNI, reflection, внешние библиотеки и динамическая загрузка могут не отражаться в графе.")
+                }
                 val report = buildString {
                     appendLine("АНАЛИЗ ЗАЩИТЫ BEBEBE X 5.5.0")
                     appendLine()
@@ -1809,6 +1858,9 @@ class MainActivity : Activity() {
                     appendLine("Методов-источников: ${methodLinks.size}")
                     appendLine("Разрешённых прямых связей метод → метод: $methodEdgeCount")
                     appendLine("Внутренних ссылок на отсутствующие/неразобранные сигнатуры: $unresolvedInternalMethodReferences")
+                    appendLine("Из них: имя метода не найдено у владельца: $unresolvedMissingMethodName")
+                    appendLine("Из них: имя есть, но JVM-дескриптор не совпал: $unresolvedDescriptorMismatch")
+                    appendLine("Классы-владельцы в этой выборке присутствуют среди разобранных CLASS; причина может быть в неполном архиве или различии версий/дескрипторов.")
                     if (unresolvedInternalMethodSamples.isNotEmpty()) {
                         appendLine("Примеры неразрешённых внутренних ссылок:")
                         unresolvedInternalMethodSamples.forEach { appendLine("  • $it") }
@@ -1864,9 +1916,11 @@ class MainActivity : Activity() {
                     if (flaggedMethods.size > 100) appendLine("Показаны первые 100 методов с индикаторами.")
                     appendLine()
                     appendLine("ОЦЕНКА ДОСТОВЕРНОСТИ НАХОДОК")
-                    appendLine("Высокая: явные API проверки подписи/сертификатов или debugger-check (совпадений: ${methodCategoryCounts["Подпись / целостность"] ?: 0} и ${methodCategoryCounts["Отладчик / среда выполнения"] ?: 0}).")
-                    appendLine("Средняя: динамическая загрузка, криптографические API, рефлексия и сетевые вызовы — назначение зависит от контекста.")
-                    appendLine("Низкая: invokedynamic, общие системные свойства и отдельный MessageDigest без подтверждённой проверки результата.")
+                    appendLine("Высокая: только после подтверждения полного контекста и логики результата; один API-вызов этого не доказывает.")
+                    appendLine("Средняя: найден профильный API проверки подписи/отладки, но назначение и ветвление требуют проверки.")
+                    appendLine("Низкая–средняя: динамическая загрузка, криптография, рефлексия и сеть могут относиться к обычным функциям.")
+                    appendLine("Низкая: invokedynamic, общие системные свойства и отдельный MessageDigest без анализа результата.")
+                    appendLine("Индивидуальные оценки по каждому методу приведены в protection_method_map.txt.")
                     appendLine("Оценка описывает силу статического признака, а не вероятность вредоносности или факт срабатывания.")
                     appendLine()
                     appendLine("ОГРАНИЧЕНИЯ")
@@ -1886,8 +1940,9 @@ class MainActivity : Activity() {
                     appendLine("Лицензирование, авторизация и проверки целостности не изменялись.")
                 }
                 File(root, "protection_analysis_report.txt").writeText(report)
+                File(root, "protection_method_map.txt").writeText(methodMapReport)
                 setStatus("Глубокий анализ защиты завершён")
-                showResult(report + "\n\nОтчёт сохранён: protection_analysis_report.txt")
+                showResult(report + "\n\nОтчёты сохранены: protection_analysis_report.txt и protection_method_map.txt")
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Exception) {
                 setStatus("Ошибка анализа защиты")
