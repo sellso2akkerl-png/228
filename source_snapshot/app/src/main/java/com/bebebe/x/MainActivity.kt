@@ -1573,13 +1573,12 @@ class MainActivity : Activity() {
         }
         Thread {
             try {
-                setStatus("Анализ механизмов защиты…")
+                setStatus("Глубокий статический анализ CLASS…")
                 val files = root.walkTopDown()
                     .filter { it.isFile && it.name != "protection_analysis_report.txt" }
                     .toList()
-                val codeFiles = files.filter {
-                    it.extension.equals("class", true) || it.extension.equals("dex", true)
-                }
+                val classFiles = files.filter { it.extension.equals("class", true) }
+                val dexFiles = files.filter { it.extension.equals("dex", true) }
                 val indicators = linkedMapOf(
                     "Рефлексия и динамические вызовы" to 0,
                     "Динамическая загрузка кода" to 0,
@@ -1591,40 +1590,30 @@ class MainActivity : Activity() {
                     "Признаки обфускации имён" to 0
                 )
                 val needles = linkedMapOf(
-                    "Рефлексия и динамические вызовы" to listOf(
-                        "java/lang/reflect", "java.lang.reflect", "MethodHandles", "invokedynamic"
-                    ),
-                    "Динамическая загрузка кода" to listOf(
-                        "DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader",
-                        "URLClassLoader", "loadClass"
-                    ),
-                    "Проверка отладки / эмулятора" to listOf(
-                        "isDebuggerConnected", "waitingForDebugger", "ro.debuggable",
-                        "goldfish", "ranchu", "Build.FINGERPRINT"
-                    ),
-                    "Проверка подписи / целостности" to listOf(
-                        "getSigningInfo", "GET_SIGNATURES", "SigningInfo",
-                        "MessageDigest", "PackageManager"
-                    ),
-                    "Криптография и преобразование строк" to listOf(
-                        "javax/crypto/Cipher", "Cipher.getInstance", "AES/GCM",
-                        "SecretKeySpec", "Base64"
-                    ),
-                    "Нативные библиотеки и вызовы" to listOf(
-                        "System.loadLibrary", "Runtime.load", " native "
-                    ),
-                    "Сетевые обращения" to listOf(
-                        "HttpURLConnection", "okhttp3", "java/net/Socket",
-                        "HttpsURLConnection", "WebSocket"
-                    )
+                    "Рефлексия и динамические вызовы" to listOf("java/lang/reflect", "java.lang.reflect", "MethodHandles", "invokedynamic"),
+                    "Динамическая загрузка кода" to listOf("DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader", "URLClassLoader", "loadClass"),
+                    "Проверка отладки / эмулятора" to listOf("isDebuggerConnected", "waitingForDebugger", "ro.debuggable", "goldfish", "ranchu", "Build.FINGERPRINT"),
+                    "Проверка подписи / целостности" to listOf("getSigningInfo", "GET_SIGNATURES", "SigningInfo", "MessageDigest", "PackageManager"),
+                    "Криптография и преобразование строк" to listOf("javax/crypto/Cipher", "Cipher.getInstance", "AES/GCM", "SecretKeySpec", "Base64"),
+                    "Нативные библиотеки и вызовы" to listOf("System.loadLibrary", "Runtime.load", " native "),
+                    "Сетевые обращения" to listOf("HttpURLConnection", "okhttp3", "java/net/Socket", "HttpsURLConnection", "WebSocket")
                 )
                 val samples = linkedMapOf<String, MutableList<String>>()
-                codeFiles.forEach { file ->
-                    val raw = try {
-                        String(file.readBytes(), Charsets.ISO_8859_1)
-                    } catch (_: Exception) {
-                        ""
+                val parsedClasses = mutableListOf<org.objectweb.asm.tree.ClassNode>()
+                val parseErrors = mutableListOf<String>()
+
+                classFiles.forEach { file ->
+                    try {
+                        val node = org.objectweb.asm.tree.ClassNode()
+                        org.objectweb.asm.ClassReader(file.readBytes()).accept(
+                            node,
+                            org.objectweb.asm.ClassReader.SKIP_DEBUG or org.objectweb.asm.ClassReader.SKIP_FRAMES
+                        )
+                        parsedClasses.add(node)
+                    } catch (e: Exception) {
+                        if (parseErrors.size < 20) parseErrors.add("\${file.relativeTo(root).path}: \${e.javaClass.simpleName}")
                     }
+                    val raw = try { String(file.readBytes(), Charsets.ISO_8859_1) } catch (_: Exception) { "" }
                     needles.forEach { (name, terms) ->
                         if (terms.any { raw.contains(it, true) }) {
                             indicators[name] = (indicators[name] ?: 0) + 1
@@ -1632,43 +1621,114 @@ class MainActivity : Activity() {
                             if (list.size < 12) list.add(file.relativeTo(root).path)
                         }
                     }
-                    if (file.extension.equals("class", true)) {
-                        val shortName = file.nameWithoutExtension
-                        if (shortName.length <= 2 ||
-                            shortName.matches(Regex("[IlO0-9_$]{1,3}"))) {
-                            indicators["Признаки обфускации имён"] =
-                                (indicators["Признаки обфускации имён"] ?: 0) + 1
-                            val list = samples.getOrPut("Признаки обфускации имён") {
-                                mutableListOf()
+                    val shortName = file.nameWithoutExtension
+                    if (shortName.length <= 2 || shortName.matches(Regex("[IlO0-9_$]{1,3}"))) {
+                        indicators["Признаки обфускации имён"] = (indicators["Признаки обфускации имён"] ?: 0) + 1
+                        val list = samples.getOrPut("Признаки обфускации имён") { mutableListOf() }
+                        if (list.size < 12) list.add(file.relativeTo(root).path)
+                    }
+                }
+
+                val knownClassNames = parsedClasses.map { it.name }.toHashSet()
+                val methodFindings = mutableListOf<String>()
+                val classLinks = linkedMapOf<String, MutableSet<String>>()
+                val methodCategoryCounts = linkedMapOf<String, Int>()
+                val methodCategorySamples = linkedMapOf<String, MutableList<String>>()
+                val sensitiveTerms = linkedMapOf(
+                    "Подпись / целостность" to listOf("getPackageInfo", "getSigningInfo", "hasSigningCertificate", "MessageDigest", "digest", "checkSignatures"),
+                    "Отладчик / среда выполнения" to listOf("isDebuggerConnected", "waitingForDebugger", "getprop", "Build.FINGERPRINT", "ro.debuggable"),
+                    "Динамическая загрузка" to listOf("loadClass", "DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader", "System.load", "loadLibrary"),
+                    "Рефлексия" to listOf("forName", "getDeclaredMethod", "getDeclaredField", "getMethod", "invoke", "MethodHandles"),
+                    "Криптография" to listOf("getInstance", "doFinal", "SecretKeySpec", "Mac"),
+                    "Сеть / телеметрия" to listOf("openConnection", "newCall", "execute", "enqueue", "Socket", "connect")
+                )
+
+                parsedClasses.forEach { node ->
+                    val classDisplay = node.name.replace('/', '.')
+                    node.methods.forEach { method ->
+                        val hits = linkedMapOf<String, MutableList<String>>()
+                        val calledClasses = linkedSetOf<String>()
+                        method.instructions?.toArray()?.forEach { instruction ->
+                            if (instruction is org.objectweb.asm.tree.MethodInsnNode) {
+                                val owner = instruction.owner
+                                val target = owner.replace('/', '.') + "." + instruction.name + instruction.desc
+                                sensitiveTerms.forEach { (category, terms) ->
+                                    if (terms.any { term -> instruction.name.contains(term, true) || owner.contains(term, true) || target.contains(term, true) }) {
+                                        hits.getOrPut(category) { mutableListOf() }.add(target)
+                                    }
+                                }
+                                if (knownClassNames.contains(owner) && owner != node.name) calledClasses.add(owner.replace('/', '.'))
+                            } else if (instruction is org.objectweb.asm.tree.InvokeDynamicInsnNode) {
+                                hits.getOrPut("Рефлексия / invokedynamic") { mutableListOf() }.add("invokedynamic \${instruction.name}\${instruction.desc}")
                             }
-                            if (list.size < 12) list.add(file.relativeTo(root).path)
+                        }
+                        if (calledClasses.isNotEmpty()) classLinks.getOrPut(classDisplay) { linkedSetOf() }.addAll(calledClasses)
+                        hits.forEach { (category, targets) ->
+                            methodCategoryCounts[category] = (methodCategoryCounts[category] ?: 0) + 1
+                            val categorySamples = methodCategorySamples.getOrPut(category) { mutableListOf() }
+                            if (categorySamples.size < 20) categorySamples.add(
+                                "$classDisplay.\${method.name}\${method.desc} -> " + targets.distinct().take(4).joinToString()
+                            )
+                            if (methodFindings.size < 120) methodFindings.add(
+                                "[$category] $classDisplay.\${method.name}\${method.desc}\n" +
+                                    "    Вызовы: " + targets.distinct().take(8).joinToString()
+                            )
                         }
                     }
                 }
+
                 val report = buildString {
                     appendLine("АНАЛИЗ ЗАЩИТЫ BEBEBE X 5.5.0")
                     appendLine()
-                    appendLine("Всего файлов: ${files.size}")
-                    appendLine("Файлов кода CLASS/DEX: ${codeFiles.size}")
-                    appendLine("CLASS: ${codeFiles.count { it.extension.equals("class", true) }}")
-                    appendLine("DEX: ${codeFiles.count { it.extension.equals("dex", true) }}")
+                    appendLine("Всего файлов: \${files.size}")
+                    appendLine("Файлов кода CLASS/DEX: \${classFiles.size + dexFiles.size}")
+                    appendLine("CLASS: \${classFiles.size}")
+                    appendLine("DEX: \${dexFiles.size}")
+                    appendLine("Успешно разобрано CLASS: \${parsedClasses.size}")
+                    appendLine("Ошибок разбора CLASS: \${parseErrors.size}")
                     appendLine()
-                    appendLine("ИНДИКАТОРЫ (число файлов с совпадениями):")
+                    appendLine("ИНДИКАТОРЫ (эвристические совпадения по файлам):")
                     indicators.forEach { (name, count) ->
                         appendLine("$name: $count")
                         samples[name]?.forEach { appendLine("  • $it") }
                     }
                     appendLine()
-                    appendLine("ИНТЕРПРЕТАЦИЯ")
-                    appendLine("Это эвристический статический анализ строк в CLASS/DEX, а не полноценное распознавание защит.")
-                    appendLine("Найденные индикаторы носят информационный характер и не блокируют распаковку, декомпиляцию, ASM-анализ или экспорт.")
+                    appendLine("МЕТОДЫ С РЕЛЕВАНТНЫМИ ВЫЗОВАМИ (ASM)")
+                    if (methodCategoryCounts.isEmpty()) appendLine("Совпадений по инструкциям вызова не найдено.")
+                    methodCategoryCounts.forEach { (category, count) ->
+                        appendLine("$category: $count методов")
+                        methodCategorySamples[category]?.forEach { appendLine("  • $it") }
+                    }
+                    appendLine()
+                    appendLine("ПОДРОБНЫЕ НАЙДЕННЫЕ МЕТОДЫ")
+                    if (methodFindings.isEmpty()) appendLine("Нет подтверждённых совпадений по вызовам.")
+                    methodFindings.forEach { appendLine(it) }
+                    appendLine()
+                    appendLine("СВЯЗИ МЕЖДУ КЛАССАМИ (по прямым вызовам)")
+                    appendLine("Классов с исходящими связями: \${classLinks.size}")
+                    classLinks.entries.take(80).forEach { (from, targets) ->
+                        appendLine("• $from")
+                        targets.take(12).forEach { appendLine("    → $it") }
+                    }
+                    appendLine()
+                    appendLine("ОГРАНИЧЕНИЯ")
+                    appendLine("Это статический анализ инструкций JVM CLASS через ASM и эвристический поиск строк.")
+                    appendLine("DEX-файлы подсчитываются, но их инструкции этим проходом не разбираются.")
+                    appendLine("Совпадения показывают вызовы API, а не доказывают назначение или выполнение проверки.")
+                    appendLine("Строковый поиск может давать ложные совпадения; reflection, JNI и динамические переходы могут скрывать связи.")
+                    appendLine("Показаны сигнатуры методов и прямые ссылки между классами; исходный код методов не исполняется.")
+                    if (parseErrors.isNotEmpty()) {
+                        appendLine()
+                        appendLine("ПРИМЕРЫ ОШИБОК РАЗБОРА")
+                        parseErrors.forEach { appendLine("• $it") }
+                    }
+                    appendLine()
+                    appendLine("Найденные индикаторы не блокируют распаковку, декомпиляцию, ASM-анализ или экспорт.")
                     appendLine("Анализатор не изменяет APK/JAR и не отключает проверки внутри исследуемого приложения.")
-                    appendLine("Совпадение может быть обычной функцией приложения, а отсутствие совпадений не доказывает отсутствие механизма.")
-                    appendLine("Для подтверждения нужны разбор контекста вызовов и ручная проверка найденных классов.")
                     appendLine("Лицензирование, авторизация и проверки целостности не изменялись.")
                 }
                 File(root, "protection_analysis_report.txt").writeText(report)
-                setStatus("Анализ защиты завершён")
+                setStatus("Глубокий анализ защиты завершён")
                 showResult(report + "\n\nОтчёт сохранён: protection_analysis_report.txt")
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Exception) {
