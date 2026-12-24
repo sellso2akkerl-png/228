@@ -2,7 +2,6 @@ package com.bebebe.x
 
 import android.app.AlertDialog
 import android.app.Activity
-import android.app.ActivityManager
 import android.os.Bundle
 import android.content.Intent
 import android.net.Uri
@@ -71,7 +70,6 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        installCrashDiagnosticsHandler()
 
         window.statusBarColor = dark
         window.navigationBarColor = dark
@@ -250,7 +248,6 @@ class MainActivity : Activity() {
             setOnClickListener { createExport() }
         }
         content.addView(exportButton, matchWrap())
-        addButton(content, "Сохранить диагностику") { createDiagnosticsExport() }
 
         status = label("Ожидание файла…", 14f, cyan, true).apply {
             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -484,7 +481,6 @@ class MainActivity : Activity() {
             }
             CREATE_ZIP -> writeExport(uri)
             CREATE_RESOURCE_ZIP -> writeResourceExport(uri)
-            CREATE_DIAGNOSTICS -> writeDiagnosticsExport(uri)
         }
     }
 
@@ -501,70 +497,6 @@ class MainActivity : Activity() {
             }
         }
         return uri.lastPathSegment ?: "archive"
-    }
-    private fun installCrashDiagnosticsHandler() {
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            try {
-                val root = File(filesDir, "bebebe_output")
-                if (!root.exists()) root.mkdirs()
-                File(root, "app_crash_log.txt").appendText(
-                    "\nUNCAUGHT EXCEPTION: ${java.util.Date()}\nthread=${thread.name}\n" +
-                    throwable.stackTraceToString() + "\n"
-                )
-            } catch (_: Throwable) { }
-            previous?.uncaughtException(thread, throwable)
-        }
-    }
-
-    private fun cfrDeviceMemorySnapshot(): String {
-        val runtime = Runtime.getRuntime()
-        val used = (runtime.totalMemory() - runtime.freeMemory()) / 1024 / 1024
-        val maxHeap = runtime.maxMemory() / 1024 / 1024
-        val info = ActivityManager.MemoryInfo()
-        (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
-        return "heap=${used}MB/${maxHeap}MB; device_available=${info.availMem / 1024 / 1024}MB; " +
-            "device_total=${info.totalMem / 1024 / 1024}MB; low_memory=${info.lowMemory}"
-    }
-
-    private fun createDiagnosticsExport() {
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TITLE, "BEBEBE_X_diagnostics.txt")
-        }
-        startActivityForResult(intent, CREATE_DIAGNOSTICS)
-    }
-
-    private fun writeDiagnosticsExport(uri: Uri) {
-        Thread {
-            try {
-                val candidates = listOf(
-                    File(filesDir, "bebebe_output/cfr_diagnostics.txt"),
-                    File(filesDir, "bebebe_output/app_crash_log.txt"),
-                    File(filesDir, "bebebe_output/cfr_monitor.txt"),
-                    File(filesDir, "cfr_crash_diagnostics.txt")
-                )
-                val existing = candidates.filter { it.isFile }
-                val output = contentResolver.openOutputStream(uri)
-                    ?: error("Не удалось создать файл диагностики")
-                output.bufferedWriter().use { writer ->
-                    writer.appendLine("BEBEBE X · объединённая диагностика")
-                    writer.appendLine("Exported: ${java.util.Date()}")
-                    if (existing.isEmpty()) writer.appendLine("Файлы диагностики пока не найдены.")
-                    existing.forEach { file ->
-                        writer.appendLine()
-                        writer.appendLine("===== ${file.name} =====")
-                        writer.appendLine(file.readText())
-                    }
-                }
-                setStatus("Диагностика сохранена")
-                showResult("Файл BEBEBE_X_diagnostics.txt сохранён. Отправь его сюда.")
-            } catch (e: Exception) {
-                setStatus("Не удалось сохранить диагностику")
-                showResult("Ошибка экспорта диагностики: ${e.message}")
-            }
-        }.start()
     }
 
     private fun safePath(raw: String): String? {
@@ -721,7 +653,12 @@ class MainActivity : Activity() {
                     appendLine("Output-sink class is the last completed class, not necessarily the currently executing class.")
                     appendLine()
                 })
-                fun cfrMemorySnapshot(): String = cfrDeviceMemorySnapshot()
+                fun cfrMemorySnapshot(): String {
+                    val used = (runtime.totalMemory() - runtime.freeMemory()) / 1024 / 1024
+                    val total = runtime.totalMemory() / 1024 / 1024
+                    val max = runtime.maxMemory() / 1024 / 1024
+                    return "heap=${used}MB/${total}MB, max=${max}MB"
+                }
 
                 if (classFiles.isNotEmpty()) {
                     val options = mapOf(
@@ -820,10 +757,12 @@ class MainActivity : Activity() {
                                                     val elapsedSincePrevious = now - lastCfrSinkAt
                                                     lastCfrSinkAt = now
                                                     lastCompletedCfrClass = className
-                                                    cfrDiagnostics.appendText(
-                                                        "completed=$decompiled/${classFiles.size}; class=$className; " +
-                                                        "since_previous_output=${elapsedSincePrevious}ms; ${cfrMemorySnapshot()}\n"
-                                                    )
+                                                    if (decompiled == 1 || decompiled % 10 == 0) {
+                                                        cfrDiagnostics.appendText(
+                                                            "completed=$decompiled/${classFiles.size}; class=$className; " +
+                                                            "since_previous_output=${elapsedSincePrevious}ms; ${cfrMemorySnapshot()}\n"
+                                                        )
+                                                    }
                                                     updateProgress("CFR · готово $decompiled/${classFiles.size}", decompiled + errors, classFiles.size, 2)
                                                 }
                                             } else {
@@ -844,45 +783,24 @@ class MainActivity : Activity() {
                         }
                     }
 
-                    val cfrMonitorRunning = AtomicBoolean(true)
-                    val cfrMonitor = Thread {
-                        while (cfrMonitorRunning.get()) {
-                            try {
-                                Thread.sleep(2500)
-                                if (cfrMonitorRunning.get()) {
-                                    val snapshot = synchronized(this@MainActivity) {
-                                        "monitor_time=${java.util.Date()}; completed=${decompiled}/${classFiles.size}; " +
-                                            "last_completed=${lastCompletedCfrClass}; ${cfrMemorySnapshot()}\n"
-                                    }
-                                    cfrDiagnostics.appendText(snapshot)
-                                    File(destination, "cfr_monitor.txt").appendText(snapshot)
-                                }
-                            } catch (_: InterruptedException) {
-                                break
-                            } catch (monitorError: Exception) {
-                                try { cfrDiagnostics.appendText("monitor_error=${monitorError.message}\n") } catch (_: Exception) { }
-                            }
-                        }
-                    }
-                    cfrMonitor.start()
                     try {
                         val driver = CfrDriver.Builder()
                             .withOptions(options)
                             .withOutputSink(sinkFactory)
                             .build()
-                        driver.analyse(classFiles.map { it.absolutePath })
+
+                        driver.analyse(
+                            classFiles.map { it.absolutePath }
+                        )
                     } catch (e: Exception) {
                         errors++
                         cfrDiagnostics.appendText(
                             "\nCFR EXCEPTION at ${java.util.Date()}: ${e.stackTraceToString()}\n" +
-                            "last_completed_class=${lastCompletedCfrClass}\n${cfrMemorySnapshot()}\n"
+                            "last_completed_class=$lastCompletedCfrClass\n${cfrMemorySnapshot()}\n"
                         )
-                        showResult("Ошибка CFR: ${e.message}\nПоследний завершённый класс: ${lastCompletedCfrClass}\nОтчёт: cfr_diagnostics.txt")
-                    } finally {
-                        cfrMonitorRunning.set(false)
-                        cfrMonitor.interrupt()
-                        try { cfrMonitor.join(1000) } catch (_: InterruptedException) { }
+                        showResult("Ошибка CFR: ${e.message}\nПоследний завершённый класс: $lastCompletedCfrClass\nОтчёт: cfr_diagnostics.txt")
                     }
+                }
 
                 cfrDiagnostics.appendText(
                     "\nCFR finished: ${java.util.Date()}\n" +
@@ -997,7 +915,8 @@ class MainActivity : Activity() {
                 var procyonFallbacks = 0
                 val procyonDir = File(destination, "decompiled_procyon")
 
-                if (procyonDir.exists()) {                    procyonDir.deleteRecursively()
+                if (procyonDir.exists()) {
+                    procyonDir.deleteRecursively()
                 }
                 check(procyonDir.mkdirs() || procyonDir.isDirectory) {
                     "Не удалось создать папку Procyon"
@@ -1078,7 +997,8 @@ class MainActivity : Activity() {
 
                             val fallbackPackage = classFile.parentFile
                                 ?.relativeTo(destination)
-                                ?.path                                ?.replace(File.separatorChar, '/')
+                                ?.path
+                                ?.replace(File.separatorChar, '/')
                                 ?.replace('/', '.')
 
                             val packagePath = (packageName ?: fallbackPackage)
@@ -1496,6 +1416,7 @@ class MainActivity : Activity() {
         var methodCount = 0
         var fieldCount = 0
         val packages = sortedSetOf<String>()
+
         javaFiles.forEach { file ->
             try {
                 if (file.length() <= 5_000_000L) {
@@ -1576,7 +1497,8 @@ class MainActivity : Activity() {
             appendLine("JAR-библиотек: ${jars.size}")
             appendLine()
             appendLine("НАЙДЕННЫЕ JAR:")
-            jars.forEach {                appendLine(it.relativeTo(resultDir!!).path)
+            jars.forEach {
+                appendLine(it.relativeTo(resultDir!!).path)
             }
             appendLine()
             appendLine("ПАКЕТЫ:")
@@ -1995,6 +1917,7 @@ class MainActivity : Activity() {
                 }
                 val methodsByClass = parsedClasses.associate { node -> node.name.replace('/', '.') to node.methods.size }
                 val flaggedMethodsByClass = flaggedMethods.entries.groupBy { it.key.substringBeforeLast('.', "") }
+
                 val entryPointFindings = mutableListOf<String>()
                 val entryPointNames = setOf(
                     "main", "<clinit>", "init", "onInitialize", "onInitializeClient",
@@ -2074,7 +1997,8 @@ class MainActivity : Activity() {
                     appendLine("КАРТА МЕТОДОВ С ИНДИКАТОРАМИ")
                     appendLine("Всего методов с индикаторами: ${flaggedMethods.size}")
                     appendLine("Связи — только прямые разрешённые ссылки JVM CLASS.")
-                    appendLine()                    appendLine("СВОДКА ПО КАТЕГОРИЯМ")
+                    appendLine()
+                    appendLine("СВОДКА ПО КАТЕГОРИЯМ")
                     methodCategoryCounts.entries.sortedByDescending { it.value }.forEach { (category, count) ->
                         appendLine("• $category: $count методов")
                     }
@@ -2494,7 +2418,8 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun analyzeModuleCategories() {        val root = resultDir
+    private fun analyzeModuleCategories() {
+        val root = resultDir
         if (root == null || !root.isDirectory) {
             showResult("Сначала выбери архив через «Выбрать APK / JAR / ZIP» и дождись обработки.")
             return
@@ -2572,7 +2497,8 @@ class MainActivity : Activity() {
                                 JSONArray(jsonText)
                             } else if (jsonText.trimStart().startsWith("{")) {
                                 JSONObject(jsonText)
-                            } else {                                throw IllegalArgumentException("JSON root is not an object or array")
+                            } else {
+                                throw IllegalArgumentException("JSON root is not an object or array")
                             }
                             collectCatalogEntries(parsed, source, 0)
                             jsonScanned++
@@ -2999,3 +2925,78 @@ function apply(){let n=0;for(const r of rows){const ok=(!cat.value||r.dataset.ca
                 Intent.EXTRA_TITLE,
                 "BEBEBE_X_5.0_MAX_results.zip"
             )
+        }
+
+        startActivityForResult(intent, CREATE_ZIP)
+    }
+
+    private fun writeExport(uri: Uri) {
+        Thread {
+            try {
+                val root = resultDir
+                    ?: error("Нет папки с результатами")
+
+                val files = root.walkTopDown()
+                    .filter { it.isFile }
+                    .toList()
+
+                var entries = 0
+                var bytes = 0L
+
+                val output = contentResolver.openOutputStream(uri)
+                    ?: error("Не удалось создать ZIP")
+
+                ZipOutputStream(BufferedOutputStream(output)).use { zip ->
+                    files.forEach { file ->
+                        val relative = file.relativeTo(root)
+                            .path
+                            .replace('\\', '/')
+
+                        zip.putNextEntry(ZipEntry(relative))
+
+                        file.inputStream().use { input ->
+                            val buffer = ByteArray(8192)
+
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+
+                                zip.write(buffer, 0, count)
+                                bytes += count
+                            }
+                        }
+
+                        zip.closeEntry()
+                        entries++
+                    }
+                }
+
+                finishProgress("Экспорт завершён")
+                showResult(
+                    """
+                    ЭКСПОРТ ЗАВЕРШЁН
+
+                    Файлов в ZIP: $entries
+                    Записано данных: ${bytes / 1024 / 1024} МБ
+
+                    Архив сохранён.
+                    """.trimIndent()
+                )
+
+            } catch (e: Exception) {
+                showResult("Ошибка экспорта: ${e.message}")
+            }
+        }.start()
+    }
+
+    companion object {
+        private const val PICK_FILE = 100
+        private const val PICK_FIRST = 101
+        private const val PICK_SECOND = 102
+        private const val CREATE_ZIP = 103
+        private const val PICK_RESOURCES = 104
+        private const val CREATE_RESOURCE_ZIP = 105
+
+        private const val MAX_BYTES = 512L * 1024L * 1024L
+    }
+}
