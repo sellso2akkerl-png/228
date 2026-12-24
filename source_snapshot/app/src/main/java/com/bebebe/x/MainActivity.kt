@@ -497,7 +497,8 @@ class MainActivity : Activity() {
             null
         )?.use {
             if (it.moveToFirst()) {
-                return it.getString(0) ?: "archive"            }
+                return it.getString(0) ?: "archive"
+            }
         }
         return uri.lastPathSegment ?: "archive"
     }
