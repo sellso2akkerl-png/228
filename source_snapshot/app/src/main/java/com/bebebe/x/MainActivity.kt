@@ -34,6 +34,8 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
+import org.json.JSONArray
+import org.json.JSONObject
 import org.jetbrains.java.decompiler.struct.StructClass
 import org.jetbrains.java.decompiler.struct.StructContext
 import org.jetbrains.java.decompiler.util.DataInputFullStream
@@ -2290,7 +2292,82 @@ class MainActivity : Activity() {
 
         Thread {
             try {
-                setStatus("Поиск категорий модулей…")
+                setStatus("Поиск каталогов JSON и Java-подсказок…")
+
+                data class CatalogItem(
+                    val name: String,
+                    val category: String,
+                    val description: String,
+                    val premium: Boolean,
+                    val hidden: Boolean,
+                    val source: String
+                )
+
+                val catalogItems = linkedMapOf<String, CatalogItem>()
+                val jsonFiles = root.walkTopDown()
+                    .filter { it.isFile && it.extension.equals("json", true) }
+                    .take(10000)
+                    .toList()
+                var jsonScanned = 0
+                var jsonOversized = 0
+                var jsonErrors = 0
+
+                fun collectCatalogEntries(value: Any?, source: String, depth: Int) {
+                    if (depth > 24) return
+                    when (value) {
+                        is JSONObject -> {
+                            val name = value.optString("name", "").trim()
+                            val category = value.optString("category", "").trim()
+                            if (name.isNotBlank() && category.isNotBlank() &&
+                                name.length <= 160 && category.length <= 100
+                            ) {
+                                val item = CatalogItem(
+                                    name,
+                                    category,
+                                    value.optString("description", "").trim(),
+                                    value.optBoolean("premium", false),
+                                    value.optBoolean("hidden", false),
+                                    source
+                                )
+                                val key = category.lowercase() + "|" + name.lowercase()
+                                if (!catalogItems.containsKey(key)) catalogItems[key] = item
+                            }
+                            val keys = value.keys()
+                            while (keys.hasNext()) {
+                                val key = keys.next()
+                                collectCatalogEntries(value.opt(key), source, depth + 1)
+                            }
+                        }
+                        is JSONArray -> {
+                            for (i in 0 until value.length()) {
+                                collectCatalogEntries(value.opt(i), source, depth + 1)
+                            }
+                        }
+                    }
+                }
+
+                jsonFiles.forEach { file ->
+                    try {
+                        if (file.length() > 5L * 1024L * 1024L) {
+                            jsonOversized++
+                        } else {
+                            val source = file.relativeTo(root).path.replace('\\', '/')
+                            val jsonText = file.readText()
+                            val parsed: Any = if (jsonText.trimStart().startsWith("[")) {
+                                JSONArray(jsonText)
+                            } else if (jsonText.trimStart().startsWith("{")) {
+                                JSONObject(jsonText)
+                            } else {
+                                throw IllegalArgumentException("JSON root is not an object or array")
+                            }
+                            collectCatalogEntries(parsed, source, 0)
+                            jsonScanned++
+                        }
+                    } catch (_: Exception) {
+                        jsonErrors++
+                    }
+                }
+
                 val sourceDirs = listOf(
                     File(root, "decompiled"),
                     File(root, "decompiled_vineflower"),
@@ -2339,13 +2416,38 @@ class MainActivity : Activity() {
                     scanned++
                 }
 
+                val catalogByCategory = catalogItems.values.groupBy { it.category }
+                    .toSortedMap(String.CASE_INSENSITIVE_ORDER)
                 val report = buildString {
                     appendLine("ПОИСК КАТЕГОРИЙ МОДУЛЕЙ — СТАТИЧЕСКИЙ ОТЧЁТ")
                     appendLine()
+                    appendLine("=== СТРУКТУРНЫЕ КАТАЛОГИ JSON ===")
+                    appendLine("Просмотрено JSON-файлов: " + jsonScanned)
+                    appendLine("Пропущено крупных JSON-файлов: " + jsonOversized)
+                    appendLine("Файлов с ошибкой чтения/JSON: " + jsonErrors)
+                    appendLine("Найдено уникальных записей name + category: " + catalogItems.size)
+                    appendLine("Записи JSON показывают метаданные каталога, но не подтверждают наличие реализации в байткоде.")
+                    if (catalogByCategory.isEmpty()) {
+                        appendLine("Структурные записи с полями name и category не найдены.")
+                    } else {
+                        catalogByCategory.forEach { (category, entries) ->
+                            appendLine()
+                            appendLine("--- " + category + " (" + entries.size + ") ---")
+                            entries.forEach { item ->
+                                val flags = mutableListOf<String>()
+                                if (item.premium) flags.add("premium")
+                                if (item.hidden) flags.add("hidden")
+                                appendLine("• " + item.name + " [" + flags.joinToString().ifBlank { "обычная запись" } + "]")
+                                if (item.description.isNotBlank()) appendLine("  " + item.description.take(400))
+                                appendLine("  Источник: " + item.source)
+                            }
+                        }
+                    }
+                    appendLine()
+                    appendLine("=== ЭВРИСТИЧЕСКИЙ ПОИСК ПО JAVA ===")
                     appendLine("Просмотрено Java-файлов: " + scanned)
                     appendLine("Пропущено крупных файлов: " + oversized)
-                    appendLine()
-                    appendLine("Совпадения — эвристические подсказки по именам и тексту, а не доказательство наличия модуля.")
+                    appendLine("Совпадения — подсказки по именам и тексту, а не доказательство наличия модуля.")
                     appendLine("Обфусцированные или переименованные классы могут не определиться.")
                     categories.keys.forEach { category ->
                         appendLine()
@@ -2356,7 +2458,7 @@ class MainActivity : Activity() {
                 }
                 File(root, "module_categories_report.txt").writeText(report)
                 finishProgress("Поиск категорий завершён")
-                setStatus("Отчёт категорий создан")
+                setStatus("Отчёт каталогов и Java создан")
                 showResult(report + "\n\nФайл отчёта: module_categories_report.txt\nОн попадёт в общий ZIP-экспорт.")
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Exception) {
