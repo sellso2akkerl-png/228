@@ -2,6 +2,7 @@ package com.bebebe.x
 
 import android.app.AlertDialog
 import android.app.Activity
+import android.app.ActivityManager
 import android.os.Bundle
 import android.content.Intent
 import android.net.Uri
@@ -70,6 +71,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashDiagnosticsHandler()
 
         window.statusBarColor = dark
         window.navigationBarColor = dark
@@ -197,6 +199,10 @@ class MainActivity : Activity() {
 
         addButton(content, "Сохранить ресурсы ZIP") {
             createResourceExport()
+        }
+
+        addButton(content, "Сохранить журнал вылета") {
+            createCrashLogExport()
         }
 
         addButton(content, "Просмотр файлов") {
@@ -481,7 +487,51 @@ class MainActivity : Activity() {
             }
             CREATE_ZIP -> writeExport(uri)
             CREATE_RESOURCE_ZIP -> writeResourceExport(uri)
+            CREATE_CRASH_LOG -> writeCrashLogExport(uri)
         }
+    }
+
+    private fun installCrashDiagnosticsHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val crashFile = File(filesDir, "bebebe_crash_log.txt")
+                crashFile.appendText(
+                    "\n=== APP CRASH ===\n" +
+                    "time=\${java.util.Date()}\nthread=\${thread.name}\n" +
+                    throwable.stackTraceToString() + "\n"
+                )
+            } catch (_: Throwable) { }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
+    private fun createCrashLogExport() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "BEBEBE_X_crash_log.txt")
+        }
+        startActivityForResult(intent, CREATE_CRASH_LOG)
+    }
+
+    private fun writeCrashLogExport(uri: Uri) {
+        Thread {
+            try {
+                val file = File(filesDir, "bebebe_crash_log.txt")
+                val content = if (file.isFile) file.readText()
+                    else "Журнал аварийного завершения пока пуст."
+                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                    it.write(content)
+                } ?: error("Не удалось открыть файл для записи")
+                runOnUiThread {
+                    setStatus("Журнал вылета сохранён")
+                    showResult("Файл BEBEBE_X_crash_log.txt сохранён.")
+                }
+            } catch (e: Exception) {
+                runOnUiThread { showResult("Ошибка сохранения журнала: \${e.message}") }
+            }
+        }.start()
     }
 
     private fun queryName(uri: Uri): String {
@@ -783,22 +833,50 @@ class MainActivity : Activity() {
                         }
                     }
 
+                    val monitorRunning = AtomicBoolean(true)
+                    val monitor = Thread {
+                        while (monitorRunning.get()) {
+                            try {
+                                Thread.sleep(2500)
+                                if (!monitorRunning.get()) break
+                                val snapshot = synchronized(this@MainActivity) {
+                                    val memory = ActivityManager.MemoryInfo()
+                                    (getSystemService(ACTIVITY_SERVICE) as ActivityManager)
+                                        .getMemoryInfo(memory)
+                                    "monitor_time=\${java.util.Date()}; completed=\${decompiled}/\${classFiles.size}; " +
+                                        "errors=\${errors}; last_completed=\${lastCompletedCfrClass}; " +
+                                        "\${cfrMemorySnapshot()}; device_available_mb=\${memory.availMem / 1024 / 1024}; " +
+                                        "low_memory=\${memory.lowMemory}\n"
+                                }
+                                cfrDiagnostics.appendText(snapshot)
+                                File(destination, "cfr_monitor.txt").appendText(snapshot)
+                            } catch (_: InterruptedException) {
+                                break
+                            } catch (monitorError: Exception) {
+                                try {
+                                    cfrDiagnostics.appendText("monitor_error=\${monitorError.stackTraceToString()}\n")
+                                } catch (_: Exception) { }
+                            }
+                        }
+                    }
+                    monitor.start()
                     try {
                         val driver = CfrDriver.Builder()
                             .withOptions(options)
                             .withOutputSink(sinkFactory)
                             .build()
-
-                        driver.analyse(
-                            classFiles.map { it.absolutePath }
-                        )
+                        driver.analyse(classFiles.map { it.absolutePath })
                     } catch (e: Exception) {
                         errors++
                         cfrDiagnostics.appendText(
-                            "\nCFR EXCEPTION at ${java.util.Date()}: ${e.stackTraceToString()}\n" +
-                            "last_completed_class=$lastCompletedCfrClass\n${cfrMemorySnapshot()}\n"
+                            "\nCFR EXCEPTION at \${java.util.Date()}: \${e.stackTraceToString()}\n" +
+                            "last_completed_class=$lastCompletedCfrClass\n\${cfrMemorySnapshot()}\n"
                         )
-                        showResult("Ошибка CFR: ${e.message}\nПоследний завершённый класс: $lastCompletedCfrClass\nОтчёт: cfr_diagnostics.txt")
+                        showResult("Ошибка CFR: \${e.message}\nПоследний завершённый класс: $lastCompletedCfrClass\nОтчёт: cfr_diagnostics.txt")
+                    } finally {
+                        monitorRunning.set(false)
+                        monitor.interrupt()
+                        try { monitor.join(1000) } catch (_: InterruptedException) { }
                     }
                 }
 
@@ -2996,6 +3074,7 @@ function apply(){let n=0;for(const r of rows){const ok=(!cat.value||r.dataset.ca
         private const val CREATE_ZIP = 103
         private const val PICK_RESOURCES = 104
         private const val CREATE_RESOURCE_ZIP = 105
+        private const val CREATE_CRASH_LOG = 106
 
         private const val MAX_BYTES = 512L * 1024L * 1024L
     }
