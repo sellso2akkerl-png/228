@@ -2355,9 +2355,7 @@ class MainActivity : Activity() {
                 File(destination, "resource_extraction_report.txt").writeText(report)
                 resourceExportDir = destination
                 setStatus("Ресурсы готовы к сохранению")
-                showResult(report + "
-
-Нажми «Сохранить ресурсы ZIP», чтобы создать архив.")
+                showResult(report + "\n\nНажми «Сохранить ресурсы ZIP», чтобы создать архив.")
                 finishProgress("Извлечение ресурсов завершено")
             } catch (e: Exception) {
                 destination.deleteRecursively()
@@ -2411,11 +2409,7 @@ class MainActivity : Activity() {
                 }
                 finishProgress("Экспорт ресурсов завершён")
                 setStatus("ZIP с ресурсами сохранён")
-                showResult("ЭКСПОРТ РЕСУРСОВ ЗАВЕРШЁН
-
-Файлов: ${files.size}
-Объём: ${bytes / 1024} КБ
-Архив сохранён.")
+                showResult("ЭКСПОРТ РЕСУРСОВ ЗАВЕРШЁН\n\nФайлов: ${files.size}\nОбъём: ${bytes / 1024} КБ\nАрхив сохранён.")
             } catch (e: Exception) {
                 setStatus("Ошибка экспорта ресурсов")
                 showResult("Не удалось сохранить ZIP ресурсов: ${e.message}")
