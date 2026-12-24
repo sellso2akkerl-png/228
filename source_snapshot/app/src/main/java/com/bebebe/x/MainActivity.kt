@@ -2568,6 +2568,66 @@ class MainActivity : Activity() {
                 fun csv(value: String): String =
                     "\"" + value.replace("\"", "\"\"").replace("\r", " ").replace("\n", " ") + "\""
 
+                fun htmlEscape(value: String): String = value
+                    .replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                    .replace("\"", "&quot;")
+                    .replace("'", "&#39;")
+
+                val htmlRows = catalogItems.map { (key, item) ->
+                    val evidence = evidenceByKey[key]!!
+                    val status = when {
+                        evidence.pathMatches.isNotEmpty() -> "Совпадение в пути"
+                        evidence.textMatches.isNotEmpty() -> "Упоминание в тексте"
+                        else -> "Нет статического совпадения"
+                    }
+                    val paths = (evidence.pathMatches + evidence.textMatches).distinct()
+                    val flags = listOfNotNull(
+                        if (item.premium) "premium" else null,
+                        if (item.hidden) "hidden" else null
+                    ).joinToString(", ").ifBlank { "обычная запись" }
+                    """<tr data-category="${htmlEscape(item.category.lowercase())}" data-status="${htmlEscape(status)}">
+<td>${htmlEscape(item.category)}</td><td><strong>${htmlEscape(item.name)}</strong><br><small>${htmlEscape(flags)}</small></td>
+<td>${htmlEscape(item.description)}</td><td>${htmlEscape(status)}<br><small>${paths.joinToString("<br>") { htmlEscape(it) }}</small></td>
+<td>${htmlEscape(item.source)}</td></tr>"""
+                }.joinToString("\n")
+
+                val htmlReport = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Каталог модулей — BEBEBE X</title>
+<style>
+:root{color-scheme:light dark}body{font:15px system-ui,sans-serif;margin:0;padding:20px;line-height:1.45}
+header{max-width:1200px;margin:auto}h1{font-size:24px}.stats{display:flex;flex-wrap:wrap;gap:12px;margin:18px 0}
+.stat{border:1px solid #8886;border-radius:12px;padding:12px;min-width:120px}.stat b{display:block;font-size:24px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}input,select{font:inherit;padding:10px;border:1px solid #8888;border-radius:8px}
+input{flex:1;min-width:180px} .table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:850px}
+th,td{text-align:left;vertical-align:top;padding:10px;border-bottom:1px solid #8885}th{position:sticky;top:0;background:Canvas}
+small{opacity:.75}footer{margin-top:20px;opacity:.8}
+</style></head><body><header>
+<h1>Каталог модулей — статическая инвентаризация</h1>
+<p>Данные извлечены из JSON и сопоставлены только по имени с доступными Java-путями и текстом. Это не подтверждает наличие или работоспособность реализации.</p>
+<div class="stats">
+<div class="stat"><b>${catalogItems.size}</b>записей каталога</div>
+<div class="stat"><b>${matchedByPath}</b>совпадений в путях</div>
+<div class="stat"><b>${matchedByTextOnly}</b>текстовых упоминаний</div>
+<div class="stat"><b>${noEvidence}</b>без совпадений</div>
+</div>
+<div class="controls">
+<input id="q" type="search" placeholder="Поиск по названию, описанию или файлу…">
+<select id="cat"><option value="">Все категории</option>${catalogByCategory.keys.joinToString("") { "<option value=\"${htmlEscape(it.lowercase())}\">${htmlEscape(it)}</option>" }}</select>
+<select id="status"><option value="">Все статусы</option><option>Совпадение в пути</option><option>Упоминание в тексте</option><option>Нет статического совпадения</option></select>
+</div>
+<p id="count"></p><div class="table-wrap"><table><thead><tr><th>Категория</th><th>Модуль</th><th>Описание из каталога</th><th>Статическое сопоставление</th><th>JSON-источник</th></tr></thead>
+<tbody id="rows">${htmlRows}</tbody></table></div>
+<footer>Ограничения: обфускация, динамическая регистрация и отличающиеся имена могут скрывать связи. Отсутствие совпадений не доказывает отсутствие функции.</footer>
+</header><script>
+const q=document.getElementById('q'),cat=document.getElementById('cat'),status=document.getElementById('status'),rows=[...document.querySelectorAll('#rows tr')],count=document.getElementById('count');
+function apply(){let n=0;for(const r of rows){const ok=(!cat.value||r.dataset.category===cat.value)&&(!status.value||r.dataset.status===status.value)&&(!q.value||r.innerText.toLowerCase().includes(q.value.toLowerCase()));r.hidden=!ok;if(ok)n++;}count.textContent='Показано: '+n+' из '+rows.length;}
+[q,cat,status].forEach(x=>x.addEventListener('input',apply));apply();
+</script></body></html>"""
+                File(root, "module_inventory.html").writeText(htmlReport)
+
                 val csvFile = File(root, "module_inventory.csv")
                 csvFile.bufferedWriter().use { writer ->
                     writer.appendLine("category,name,premium,hidden,description,catalog_source,evidence_status,evidence_files")
@@ -2655,14 +2715,14 @@ class MainActivity : Activity() {
                         else hits[category]!!.forEach { appendLine(it) }
                     }
                     appendLine()
-                    appendLine("Дополнительный файл: module_inventory.csv")
-                    appendLine("CSV содержит каталог, метки, описание и найденные текстовые связи; его можно открыть в таблицах.")
+                    appendLine("Дополнительные файлы: module_inventory.csv и module_inventory.html")
+                    appendLine("CSV предназначен для таблиц; HTML содержит поиск и фильтры по каталогу и статусу совпадений.")
                 }
                 File(root, "module_categories_report.txt").writeText(report)
                 finishProgress("Поиск категорий завершён")
                 setStatus("Отчёт, сопоставление и CSV созданы")
                 showResult(
-                    report + "\n\nФайлы: module_categories_report.txt и module_inventory.csv\nОба попадут в общий ZIP-экспорт."
+                    report + "\n\nФайлы: module_categories_report.txt, module_inventory.csv и module_inventory.html. Все попадут в общий ZIP-экспорт."
                 )
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Exception) {
