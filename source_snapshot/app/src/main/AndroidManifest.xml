@@ -3,6 +3,7 @@
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:label="BEBEBE X"
         android:allowBackup="false"
+        android:largeHeap="true"
         android:supportsRtl="true">
         <activity
             android:name=".MainActivity"
