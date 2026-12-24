@@ -693,6 +693,7 @@ class MainActivity : Activity() {
                 val cfrStartedAt = System.currentTimeMillis()
                 var lastCfrSinkAt = cfrStartedAt
                 var lastCompletedCfrClass = "ещё нет"
+                var lastStartedCfrClass = "ещё нет"
                 val runtime = Runtime.getRuntime()
                 cfrDiagnostics.writeText(buildString {
                     appendLine("BEBEBE X · CFR diagnostics")
@@ -844,7 +845,7 @@ class MainActivity : Activity() {
                                     (getSystemService(ACTIVITY_SERVICE) as ActivityManager)
                                         .getMemoryInfo(memory)
                                     "monitor_time=${java.util.Date()}; completed=${decompiled}/${classFiles.size}; " +
-                                        "errors=${errors}; last_completed=${lastCompletedCfrClass}; " +
+                                        "errors=${errors}; last_started=${lastStartedCfrClass}; last_completed=${lastCompletedCfrClass}; " +
                                         "${cfrMemorySnapshot()}; device_available_mb=${memory.availMem / 1024 / 1024}; " +
                                         "low_memory=${memory.lowMemory}\n"
                                 }
@@ -861,14 +862,11 @@ class MainActivity : Activity() {
                     }
                     monitor.start()
                     try {
-                        val driver = CfrDriver.Builder()
-                            .withOptions(options)
-                            .withOutputSink(sinkFactory)
-                            .build()
                         classFiles.forEachIndexed { index, classFile ->
-                            cfrDiagnostics.appendText(
-                                "starting_class=\${index + 1}/\${classFiles.size}; file=\${classFile.name}; \${cfrMemorySnapshot()}\n"
-                            )
+                            lastStartedCfrClass = classFile.name
+                            val startLine = "starting_class=${index + 1}/${classFiles.size}; file=${classFile.name}; ${cfrMemorySnapshot()}\n"
+                            cfrDiagnostics.appendText(startLine)
+                            File(destination, "cfr_monitor.txt").appendText(startLine)
                             try {
                                 val driver = CfrDriver.Builder()
                                     .withOptions(options)
@@ -902,7 +900,12 @@ class MainActivity : Activity() {
                                     2
                                 )
                             }
-                            if ((index + 1) % 20 == 0) System.gc()
+                            val heap = Runtime.getRuntime()
+                            val heapFreeMb = heap.freeMemory() / 1024 / 1024
+                            if ((index + 1) % 5 == 0 || heapFreeMb < 64L) {
+                                System.gc()
+                                cfrDiagnostics.appendText("gc_after_class=${index + 1}; heap_free_before_gc=${heapFreeMb}MB; ${cfrMemorySnapshot()}\n")
+                            }
                         }
                     } catch (e: Exception) {
                         errors++
