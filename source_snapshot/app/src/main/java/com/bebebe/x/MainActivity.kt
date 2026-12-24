@@ -2292,7 +2292,7 @@ class MainActivity : Activity() {
 
         Thread {
             try {
-                setStatus("Поиск каталогов JSON и Java-подсказок…")
+                setStatus("Поиск каталогов JSON и сопоставление Java…")
 
                 data class CatalogItem(
                     val name: String,
@@ -2301,6 +2301,11 @@ class MainActivity : Activity() {
                     val premium: Boolean,
                     val hidden: Boolean,
                     val source: String
+                )
+
+                data class Evidence(
+                    val pathMatches: MutableList<String> = mutableListOf(),
+                    val textMatches: MutableList<String> = mutableListOf()
                 )
 
                 val catalogItems = linkedMapOf<String, CatalogItem>()
@@ -2377,6 +2382,14 @@ class MainActivity : Activity() {
                     dir.walkTopDown().filter { it.isFile && it.extension.equals("java", true) }.toList()
                 }.distinctBy { it.absolutePath }.take(20000)
 
+                val evidenceByKey = catalogItems.keys.associateWith { Evidence() }
+                val itemMatchers = catalogItems.map { entry ->
+                    Triple(
+                        entry.key,
+                        entry.value.name.lowercase(),
+                        entry.value.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                    )
+                }
                 val categories = linkedMapOf(
                     "Combat" to listOf("combat", "killaura", "aimassist", "autoclick", "triggerbot", "velocity", "reach", "critical", "autototem", "antiknockback"),
                     "Misc" to listOf("misc", "middleclick", "spammer", "macro", "autoreconnect", "chat", "friend", "waypoint"),
@@ -2391,17 +2404,45 @@ class MainActivity : Activity() {
                 categories.keys.forEach { hits[it] = mutableListOf() }
                 var scanned = 0
                 var oversized = 0
+                var unreadable = 0
 
                 javaFiles.forEach { file ->
-                    val sourceRoot = sourceDirs.firstOrNull { file.absolutePath.startsWith(it.absolutePath + File.separator) }
-                    val relative = sourceRoot?.let { file.relativeTo(it).path.replace('\\', '/') } ?: file.name
+                    val sourceRoot = sourceDirs.firstOrNull {
+                        file.absolutePath.startsWith(it.absolutePath + File.separator)
+                    }
+                    val relative = sourceRoot?.let {
+                        file.relativeTo(it).path.replace('\\', '/')
+                    } ?: file.name
                     val pathText = relative.lowercase()
                     val text = try {
                         if (file.length() > 2L * 1024L * 1024L) {
                             oversized++
                             ""
                         } else file.readText().take(2 * 1024 * 1024).lowercase()
-                    } catch (_: Exception) { "" }
+                    } catch (_: Exception) {
+                        unreadable++
+                        ""
+                    }
+
+                    if (text.isNotEmpty()) {
+                        val compactPath = pathText.replace(Regex("[^a-z0-9]"), "")
+                        itemMatchers.forEach { matcher ->
+                            val key = matcher.first
+                            val readableName = matcher.second
+                            val compactName = matcher.third
+                            val evidence = evidenceByKey[key]!!
+                            if (compactName.length >= 5 && compactPath.contains(compactName)) {
+                                if (evidence.pathMatches.size < 5 && relative !in evidence.pathMatches) {
+                                    evidence.pathMatches.add(relative)
+                                }
+                            } else if (readableName.length >= 4 && text.contains(readableName)) {
+                                if (evidence.textMatches.size < 5 && relative !in evidence.textMatches) {
+                                    evidence.textMatches.add(relative)
+                                }
+                            }
+                        }
+                    }
+
                     categories.forEach { (category, words) ->
                         val matched = words.filter { word ->
                             val pattern = Regex("(?<![a-z0-9])" + Regex.escape(word) + "(?![a-z0-9])")
@@ -2418,6 +2459,46 @@ class MainActivity : Activity() {
 
                 val catalogByCategory = catalogItems.values.groupBy { it.category }
                     .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                val matchedByPath = evidenceByKey.values.count { it.pathMatches.isNotEmpty() }
+                val matchedByTextOnly = evidenceByKey.values.count {
+                    it.pathMatches.isEmpty() && it.textMatches.isNotEmpty()
+                }
+                val noEvidence = evidenceByKey.size - matchedByPath - matchedByTextOnly
+                val premiumCount = catalogItems.values.count { it.premium }
+                val hiddenCount = catalogItems.values.count { it.hidden }
+                val noDescriptionCount = catalogItems.values.count { it.description.isBlank() }
+                val duplicateNames = catalogItems.values.groupBy { it.name.lowercase() }
+                    .filterValues { it.size > 1 }
+
+                fun csv(value: String): String =
+                    "\"" + value.replace("\"", "\"\"").replace("\r", " ").replace("\n", " ") + "\""
+
+                val csvFile = File(root, "module_inventory.csv")
+                csvFile.bufferedWriter().use { writer ->
+                    writer.appendLine("category,name,premium,hidden,description,catalog_source,evidence_status,evidence_files")
+                    catalogItems.forEach { (key, item) ->
+                        val evidence = evidenceByKey[key]!!
+                        val statusText = when {
+                            evidence.pathMatches.isNotEmpty() -> "path_name_match"
+                            evidence.textMatches.isNotEmpty() -> "java_text_mention"
+                            else -> "no_static_match"
+                        }
+                        val paths = (evidence.pathMatches + evidence.textMatches).distinct().joinToString("; ")
+                        writer.appendLine(
+                            listOf(
+                                item.category,
+                                item.name,
+                                item.premium.toString(),
+                                item.hidden.toString(),
+                                item.description,
+                                item.source,
+                                statusText,
+                                paths
+                            ).joinToString(",") { csv(it) }
+                        )
+                    }
+                }
+
                 val report = buildString {
                     appendLine("ПОИСК КАТЕГОРИЙ МОДУЛЕЙ — СТАТИЧЕСКИЙ ОТЧЁТ")
                     appendLine()
@@ -2427,6 +2508,12 @@ class MainActivity : Activity() {
                     appendLine("Файлов с ошибкой чтения/JSON: " + jsonErrors)
                     appendLine("Найдено уникальных записей name + category: " + catalogItems.size)
                     appendLine("Записи JSON показывают метаданные каталога, но не подтверждают наличие реализации в байткоде.")
+                    appendLine("Premium-записей: " + premiumCount + "; hidden-записей: " + hiddenCount)
+                    appendLine("Записей без описания: " + noDescriptionCount)
+                    appendLine("Повторяющихся имён в разных категориях: " + duplicateNames.size)
+                    duplicateNames.forEach { (name, entries) ->
+                        appendLine("  Дубликат имени '" + name + "': " + entries.joinToString { it.category })
+                    }
                     if (catalogByCategory.isEmpty()) {
                         appendLine("Структурные записи с полями name и category не найдены.")
                     } else {
@@ -2434,32 +2521,54 @@ class MainActivity : Activity() {
                             appendLine()
                             appendLine("--- " + category + " (" + entries.size + ") ---")
                             entries.forEach { item ->
+                                val key = item.category.lowercase() + "|" + item.name.lowercase()
+                                val evidence = evidenceByKey[key]!!
+                                val statusText = when {
+                                    evidence.pathMatches.isNotEmpty() -> "Найдено имя в пути"
+                                    evidence.textMatches.isNotEmpty() -> "Найдено упоминание в Java"
+                                    else -> "Связь с Java не найдена"
+                                }
                                 val flags = mutableListOf<String>()
                                 if (item.premium) flags.add("premium")
                                 if (item.hidden) flags.add("hidden")
                                 appendLine("• " + item.name + " [" + flags.joinToString().ifBlank { "обычная запись" } + "]")
                                 if (item.description.isNotBlank()) appendLine("  " + item.description.take(400))
-                                appendLine("  Источник: " + item.source)
+                                appendLine("  Сопоставление: " + statusText)
+                                evidence.pathMatches.forEach { appendLine("    Путь: " + it) }
+                                evidence.textMatches.forEach { appendLine("    Упоминание: " + it) }
+                                appendLine("  Источник каталога: " + item.source)
                             }
                         }
                     }
                     appendLine()
+                    appendLine("=== СВОДКА СОПОСТАВЛЕНИЯ ===")
+                    appendLine("Имя модуля найдено в пути Java-файла: " + matchedByPath)
+                    appendLine("Имя упоминается только в тексте Java: " + matchedByTextOnly)
+                    appendLine("Статических совпадений не найдено: " + noEvidence)
+                    appendLine("Совпадение имени — только признак связи, не доказательство работающей реализации.")
+                    appendLine("Обфускация, динамическая регистрация и отличающиеся имена могут давать ложноотрицательные результаты.")
+                    appendLine()
                     appendLine("=== ЭВРИСТИЧЕСКИЙ ПОИСК ПО JAVA ===")
                     appendLine("Просмотрено Java-файлов: " + scanned)
                     appendLine("Пропущено крупных файлов: " + oversized)
+                    appendLine("Файлов с ошибкой чтения: " + unreadable)
                     appendLine("Совпадения — подсказки по именам и тексту, а не доказательство наличия модуля.")
-                    appendLine("Обфусцированные или переименованные классы могут не определиться.")
                     categories.keys.forEach { category ->
                         appendLine()
                         appendLine("=== " + category + " (" + hits[category]!!.size + ") ===")
                         if (hits[category]!!.isEmpty()) appendLine("Совпадений не найдено.")
                         else hits[category]!!.forEach { appendLine(it) }
                     }
+                    appendLine()
+                    appendLine("Дополнительный файл: module_inventory.csv")
+                    appendLine("CSV содержит каталог, метки, описание и найденные текстовые связи; его можно открыть в таблицах.")
                 }
                 File(root, "module_categories_report.txt").writeText(report)
                 finishProgress("Поиск категорий завершён")
-                setStatus("Отчёт каталогов и Java создан")
-                showResult(report + "\n\nФайл отчёта: module_categories_report.txt\nОн попадёт в общий ZIP-экспорт.")
+                setStatus("Отчёт, сопоставление и CSV созданы")
+                showResult(
+                    report + "\n\nФайлы: module_categories_report.txt и module_inventory.csv\nОба попадут в общий ZIP-экспорт."
+                )
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Exception) {
                 setStatus("Ошибка поиска категорий")
