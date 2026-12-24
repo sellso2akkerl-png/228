@@ -225,6 +225,10 @@ class MainActivity : Activity() {
             analyzeProtection()
         }
 
+        addButton(content, "Найти категории модулей чита") {
+            analyzeModuleCategories()
+        }
+
         addButton(content, "Сравнить два архива") {
             pickArchive(PICK_FIRST)
         }
@@ -2273,6 +2277,91 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 setStatus("Ошибка восстановления проекта")
                 showResult("Не удалось создать Gradle-проект: " + e.message)
+            }
+        }.start()
+    }
+
+    private fun analyzeModuleCategories() {
+        val root = resultDir
+        if (root == null || !root.isDirectory) {
+            showResult("Сначала выбери архив через «Выбрать APK / JAR / ZIP» и дождись обработки.")
+            return
+        }
+
+        Thread {
+            try {
+                setStatus("Поиск категорий модулей…")
+                val sourceDirs = listOf(
+                    File(root, "decompiled"),
+                    File(root, "decompiled_vineflower"),
+                    File(root, "decompiled_procyon")
+                ).filter { it.isDirectory }
+                val javaFiles = sourceDirs.flatMap { dir ->
+                    dir.walkTopDown().filter { it.isFile && it.extension.equals("java", true) }.toList()
+                }.distinctBy { it.absolutePath }.take(20000)
+
+                val categories = linkedMapOf(
+                    "Combat" to listOf("combat", "killaura", "aimassist", "autoclick", "triggerbot", "velocity", "reach", "critical", "autototem", "antiknockback"),
+                    "Misc" to listOf("misc", "middleclick", "spammer", "macro", "autoreconnect", "chat", "friend", "waypoint"),
+                    "Movement" to listOf("movement", "speed", "flight", "fly", "sprint", "step", "jesus", "strafe", "noslow", "longjump"),
+                    "Player" to listOf("player", "inventory", "scaffold", "autoeat", "fastplace", "nofall", "blink"),
+                    "Render" to listOf("render", "esp", "hud", "nametag", "tracers", "chams", "shader", "overlay", "fullbright"),
+                    "World" to listOf("world", "timer", "weather", "xray", "block", "chunk", "nuker", "scanhud"),
+                    "Exploit" to listOf("exploit", "packet", "crash", "desync", "bypass", "disabler"),
+                    "Utility" to listOf("utility", "config", "module", "command", "setting", "toggle")
+                )
+                val hits = linkedMapOf<String, MutableList<String>>()
+                categories.keys.forEach { hits[it] = mutableListOf() }
+                var scanned = 0
+                var oversized = 0
+
+                javaFiles.forEach { file ->
+                    val sourceRoot = sourceDirs.firstOrNull { file.absolutePath.startsWith(it.absolutePath + File.separator) }
+                    val relative = sourceRoot?.let { file.relativeTo(it).path.replace('\\', '/') } ?: file.name
+                    val pathText = relative.lowercase()
+                    val text = try {
+                        if (file.length() > 2L * 1024L * 1024L) {
+                            oversized++
+                            ""
+                        } else file.readText().take(2 * 1024 * 1024).lowercase()
+                    } catch (_: Exception) { "" }
+                    categories.forEach { (category, words) ->
+                        val matched = words.filter { word ->
+                            val pattern = Regex("(?<![a-z0-9])" + Regex.escape(word) + "(?![a-z0-9])")
+                            pattern.containsMatchIn(pathText) || pattern.containsMatchIn(text)
+                        }
+                        if (matched.isNotEmpty()) {
+                            val line = relative + "  [" + matched.take(4).joinToString() + "]"
+                            val bucket = hits[category]!!
+                            if (bucket.size < 250 && line !in bucket) bucket.add(line)
+                        }
+                    }
+                    scanned++
+                }
+
+                val report = buildString {
+                    appendLine("ПОИСК КАТЕГОРИЙ МОДУЛЕЙ — СТАТИЧЕСКИЙ ОТЧЁТ")
+                    appendLine()
+                    appendLine("Просмотрено Java-файлов: " + scanned)
+                    appendLine("Пропущено крупных файлов: " + oversized)
+                    appendLine()
+                    appendLine("Совпадения — эвристические подсказки по именам и тексту, а не доказательство наличия модуля.")
+                    appendLine("Обфусцированные или переименованные классы могут не определиться.")
+                    categories.keys.forEach { category ->
+                        appendLine()
+                        appendLine("=== " + category + " (" + hits[category]!!.size + ") ===")
+                        if (hits[category]!!.isEmpty()) appendLine("Совпадений не найдено.")
+                        else hits[category]!!.forEach { appendLine(it) }
+                    }
+                }
+                File(root, "module_categories_report.txt").writeText(report)
+                finishProgress("Поиск категорий завершён")
+                setStatus("Отчёт категорий создан")
+                showResult(report + "\n\nФайл отчёта: module_categories_report.txt\nОн попадёт в общий ZIP-экспорт.")
+                runOnUiThread { exportButton.isEnabled = true }
+            } catch (e: Exception) {
+                setStatus("Ошибка поиска категорий")
+                showResult("Не удалось выполнить поиск категорий: " + e.message)
             }
         }.start()
     }
