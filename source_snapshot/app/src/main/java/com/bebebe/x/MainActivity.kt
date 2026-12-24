@@ -1682,6 +1682,11 @@ class MainActivity : Activity() {
                 val bootstrapUsageCallers = linkedMapOf<String, MutableSet<String>>()
                 val bootstrapArgumentKindCounts = linkedMapOf<String, Int>()
                 val bootstrapArgumentSamples = linkedMapOf<String, MutableList<String>>()
+                val bootstrapHandleSamples = mutableListOf<String>()
+                var bootstrapHandleCount = 0
+                var bootstrapHandleResolvedMethods = 0
+                var bootstrapHandleUnresolvedMethods = 0
+                var bootstrapHandleFieldReferences = 0
                 var dynamicLinkageCount = 0
                 val sensitiveTerms = linkedMapOf(
                     "Подпись / целостность" to listOf("getPackageInfo", "getSigningInfo", "hasSigningCertificate", "MessageDigest", "digest", "checkSignatures"),
@@ -1761,6 +1766,33 @@ class MainActivity : Activity() {
                                     bootstrapSamples.add(sourceMethod)
                                 }
                                 instruction.bsmArgs.forEach { argument ->
+                                    if (argument is org.objectweb.asm.Handle) {
+                                        bootstrapHandleCount++
+                                        val handleOwner = argument.owner.replace('/', '.')
+                                        val handleTarget = "$handleOwner.${argument.name}${argument.desc}"
+                                        val isFieldHandle = argument.tag in setOf(
+                                            org.objectweb.asm.Opcodes.H_GETFIELD,
+                                            org.objectweb.asm.Opcodes.H_GETSTATIC,
+                                            org.objectweb.asm.Opcodes.H_PUTFIELD,
+                                            org.objectweb.asm.Opcodes.H_PUTSTATIC
+                                        )
+                                        if (isFieldHandle) {
+                                            bootstrapHandleFieldReferences++
+                                        } else if (handleTarget in knownMethodSignatures) {
+                                            bootstrapHandleResolvedMethods++
+                                        } else {
+                                            bootstrapHandleUnresolvedMethods++
+                                        }
+                                        if (bootstrapHandleSamples.size < 160) {
+                                            val resolution = when {
+                                                isFieldHandle -> "ссылка на поле; отдельная карта полей не строится"
+                                                handleTarget in knownMethodSignatures -> "метод найден в разобранном наборе"
+                                                else -> "метод не разрешён в разобранном наборе"
+                                            }
+                                            val sample = "$sourceMethod -> $handleTarget [tag=${argument.tag}; $resolution]"
+                                            if (sample !in bootstrapHandleSamples) bootstrapHandleSamples.add(sample)
+                                        }
+                                    }
                                     val kind = when (argument) {
                                         is org.objectweb.asm.Handle -> "Handle"
                                         is org.objectweb.asm.Type -> "Type"
@@ -2004,6 +2036,17 @@ class MainActivity : Activity() {
                         bootstrapArgumentSamples[kind].orEmpty().forEach { sample -> appendLine("    пример: $sample") }
                     }
                     appendLine("Статистика учитывает аргументы всех инструкций invokedynamic; примеры ограничены шестью на тип.")
+                    appendLine()
+                    appendLine("ССЫЛКИ METHODHANDLE ИЗ АРГУМЕНТОВ BOOTSTRAP")
+                    appendLine("Всего аргументов Handle: $bootstrapHandleCount")
+                    appendLine("Разрешённых ссылок на методы внутри набора CLASS: $bootstrapHandleResolvedMethods")
+                    appendLine("Неразрешённых ссылок на методы: $bootstrapHandleUnresolvedMethods")
+                    appendLine("Ссылок на поля (не входят в разрешение сигнатур методов): $bootstrapHandleFieldReferences")
+                    bootstrapHandleSamples.forEach { appendLine("• $it") }
+                    if (bootstrapHandleCount > bootstrapHandleSamples.size) {
+                        appendLine("Показаны первые ${bootstrapHandleSamples.size} ссылок.")
+                    }
+                    appendLine("Разрешение выполняется по владельцу, имени и JVM-дескриптору метода; ссылки Handle не считаются обычными инструкциями вызова.")
                     appendLine()
                     appendLine("Группировка отражает статические ссылки в байткоде, а не подтверждённое выполнение.")
                     appendLine("Bootstrap-цели и method-handle аргументы — статические ссылки; это не доказывает фактическое выполнение.")
