@@ -1650,6 +1650,16 @@ class MainActivity : Activity() {
                 val methodCategoryCounts = linkedMapOf<String, Int>()
                 val methodCategorySamples = linkedMapOf<String, MutableList<String>>()
                 val dynamicLinkageFindings = mutableListOf<String>()
+                val apiFamilyCounts = linkedMapOf<String, Int>()
+                val apiFamilySamples = linkedMapOf<String, MutableList<String>>()
+                fun recordApiFamily(family: String, sourceMethod: String, target: String) {
+                    apiFamilyCounts[family] = (apiFamilyCounts[family] ?: 0) + 1
+                    val samples = apiFamilySamples.getOrPut(family) { mutableListOf() }
+                    if (samples.size < 100) {
+                        val sample = "$sourceMethod -> $target"
+                        if (sample !in samples) samples.add(sample)
+                    }
+                }
                 val bootstrapUsageCounts = linkedMapOf<String, Int>()
                 val bootstrapUsageSamples = linkedMapOf<String, MutableList<String>>()
                 val bootstrapUsageCallers = linkedMapOf<String, MutableSet<String>>()
@@ -1676,6 +1686,21 @@ class MainActivity : Activity() {
                             if (instruction is org.objectweb.asm.tree.MethodInsnNode) {
                                 val owner = instruction.owner
                                 val target = owner.replace('/', '.') + "." + instruction.name + instruction.desc
+                                when {
+                                    owner.startsWith("javax/crypto/") || owner.startsWith("java/security/") ->
+                                        recordApiFamily("Криптография / хеширование", sourceMethod, target)
+                                    owner.startsWith("java/net/") || owner.startsWith("javax/net/") ||
+                                        owner.startsWith("okhttp3/") || owner.startsWith("okio/") ->
+                                        recordApiFamily("Сетевые API", sourceMethod, target)
+                                    owner.startsWith("java/lang/reflect/") || owner == "java/lang/Class" ||
+                                        owner.startsWith("java/lang/invoke/") ->
+                                        recordApiFamily("Reflection / MethodHandles", sourceMethod, target)
+                                    owner.startsWith("dalvik/system/") || owner == "java/lang/ClassLoader" ||
+                                        owner == "java/net/URLClassLoader" ->
+                                        recordApiFamily("Загрузка классов", sourceMethod, target)
+                                    owner.startsWith("java/io/") || owner.startsWith("java/nio/file/") ->
+                                        recordApiFamily("Файловый ввод-вывод", sourceMethod, target)
+                                }
                                 sensitiveTerms.forEach { (category, terms) ->
                                     if (terms.any { term -> instruction.name.contains(term, true) || owner.contains(term, true) || target.contains(term, true) }) {
                                         hits.getOrPut(category) { mutableListOf() }.add(target)
@@ -1703,6 +1728,13 @@ class MainActivity : Activity() {
                                 hits.getOrPut("invokedynamic (динамическое связывание)") { mutableListOf() }.add("invokedynamic ${instruction.name}${instruction.desc}")
                                 dynamicLinkageCount++
                                 val bootstrap = instruction.bsm
+                                if (bootstrap.owner == "java/lang/invoke/StringConcatFactory") {
+                                    recordApiFamily("invokedynamic: StringConcatFactory", sourceMethod, instruction.name + instruction.desc)
+                                } else if (bootstrap.owner == "java/lang/invoke/LambdaMetafactory") {
+                                    recordApiFamily("invokedynamic: LambdaMetafactory", sourceMethod, instruction.name + instruction.desc)
+                                } else {
+                                    recordApiFamily("invokedynamic: прочие bootstrap-цели", sourceMethod, bootstrap.owner + "." + bootstrap.name + bootstrap.desc)
+                                }
                                 val bootstrapTarget = "${bootstrap.owner.replace('/', '.') }.${bootstrap.name}${bootstrap.desc}"
                                 bootstrapUsageCounts[bootstrapTarget] = (bootstrapUsageCounts[bootstrapTarget] ?: 0) + 1
                                 val callers = bootstrapUsageCallers.getOrPut(bootstrapTarget) { linkedSetOf() }
@@ -1996,11 +2028,28 @@ class MainActivity : Activity() {
                     appendLine("Анализатор не изменяет APK/JAR и не отключает проверки внутри исследуемого приложения.")
                     appendLine("Лицензирование, авторизация и проверки целостности не изменялись.")
                 }
+                val apiMapReport = buildString {
+                    appendLine("КАРТА ВЫЗОВОВ API ПО СЕМЕЙСТВАМ")
+                    appendLine("Подсчёт основан на инструкциях вызова в разобранных JVM CLASS.")
+                    appendLine()
+                    apiFamilyCounts.entries.sortedByDescending { it.value }.forEach { (family, count) ->
+                        appendLine("$family: $count инструкций")
+                        apiFamilySamples[family].orEmpty().forEach { appendLine("  • $it") }
+                        if (count > apiFamilySamples[family].orEmpty().size) appendLine("  … список примеров ограничен первыми 100")
+                        appendLine()
+                    }
+                    appendLine("StringConcatFactory — стандартная конкатенация строк JVM, сама по себе не доказывает декодирование или обфускацию.")
+                    appendLine("LambdaMetafactory — стандартная реализация lambda-выражений.")
+                    appendLine("Прочие bootstrap-цели требуют контекстного анализа; их наличие не доказывает скрытое выполнение.")
+                    appendLine("Счётчики отражают статические инструкции, а не фактическое выполнение.")
+                    appendLine("DEX, JNI, reflection-переходы и внешние библиотеки могут быть покрыты не полностью.")
+                }
                 File(root, "protection_analysis_report.txt").writeText(report)
                 File(root, "protection_method_map.txt").writeText(methodMapReport)
                 File(root, "protection_class_map.txt").writeText(classMapReport)
+                File(root, "protection_api_map.txt").writeText(apiMapReport)
                 setStatus("Глубокий анализ защиты завершён")
-                showResult(report + "\n\nОтчёты сохранены: protection_analysis_report.txt, protection_method_map.txt и protection_class_map.txt")
+                showResult(report + "\n\nОтчёты сохранены: protection_analysis_report.txt, protection_method_map.txt, protection_class_map.txt и protection_api_map.txt")
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Exception) {
                 setStatus("Ошибка анализа защиты")
