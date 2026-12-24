@@ -55,6 +55,7 @@ class MainActivity : Activity() {
     private var currentStageCount = 4
 
     private var resultDir: File? = null
+    private var resourceExportDir: File? = null
     private var firstCompareDir: File? = null
     private var secondCompareDir: File? = null
     private var sourceName = "archive"
@@ -186,6 +187,14 @@ class MainActivity : Activity() {
 
         addButton(content, "Выбрать APK / JAR / ZIP") {
             pickArchive(PICK_FILE)
+        }
+
+        addButton(content, "Извлечь ресурсы JAR") {
+            pickArchive(PICK_RESOURCES)
+        }
+
+        addButton(content, "Сохранить ресурсы ZIP") {
+            createResourceExport()
         }
 
         addButton(content, "Просмотр файлов") {
@@ -457,6 +466,7 @@ class MainActivity : Activity() {
 
         when (requestCode) {
             PICK_FILE -> processArchive(uri)
+            PICK_RESOURCES -> processResourceArchive(uri)
             PICK_FIRST -> {
                 processCompareFirst(uri)
             }
@@ -464,6 +474,7 @@ class MainActivity : Activity() {
                 processCompareSecond(uri)
             }
             CREATE_ZIP -> writeExport(uri)
+            CREATE_RESOURCE_ZIP -> writeResourceExport(uri)
         }
     }
 
@@ -2266,6 +2277,152 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun processResourceArchive(uri: Uri) {
+        Thread {
+            val destination = File(filesDir, "bebebe_resource_export")
+            val archiveCopy = File(cacheDir, "bebebe_resources_${System.currentTimeMillis()}.zip")
+            try {
+                setStatus("Поиск обычных ресурсов архива…")
+                if (destination.exists()) {
+                    check(destination.deleteRecursively()) { "Не удалось очистить старую папку ресурсов" }
+                }
+                check(destination.mkdirs() || destination.isDirectory)
+
+                val raw = contentResolver.openInputStream(uri)
+                    ?: error("Не удалось открыть выбранный архив")
+                raw.use { input ->
+                    FileOutputStream(archiveCopy).use { output -> input.copyTo(output) }
+                }
+                require(archiveCopy.length() >= 22L) { "Файл не похож на JAR/ZIP/APK" }
+
+                val allowedExtensions = setOf(
+                    "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg",
+                    "xml", "json", "properties", "yml", "yaml", "toml",
+                    "txt", "cfg", "ini", "lang", "mcmeta",
+                    "ttf", "otf", "woff", "woff2",
+                    "ogg", "wav", "mp3"
+                )
+                var extracted = 0
+                var skipped = 0
+                var totalBytes = 0L
+                var totalEntries = 0
+                ZipFile(archiveCopy).use { zip ->
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        totalEntries++
+                        require(totalEntries <= 20000) { "Слишком много записей в архиве (лимит 20 000)" }
+                        if (entry.isDirectory) continue
+                        val safe = safePath(entry.name)
+                        val extension = safe?.substringAfterLast('/', safe)?.substringAfterLast('.', "")?.lowercase().orEmpty()
+                        if (safe == null || extension !in allowedExtensions) {
+                            skipped++
+                            continue
+                        }
+                        val output = File(destination, safe)
+                        check(output.canonicalPath.startsWith(destination.canonicalPath + File.separator)) {
+                            "Недопустимый путь в архиве"
+                        }
+                        check(output.parentFile?.let { it.mkdirs() || it.isDirectory } ?: false)
+                        zip.getInputStream(entry).use { input ->
+                            FileOutputStream(output).use { stream ->
+                                val buffer = ByteArray(8192)
+                                while (true) {
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    totalBytes += n
+                                    require(totalBytes <= MAX_BYTES) { "Превышен лимит извлечения 512 МБ" }
+                                    stream.write(buffer, 0, n)
+                                }
+                            }
+                        }
+                        extracted++
+                    }
+                }
+                require(extracted > 0) { "Не найдено поддерживаемых файлов ресурсов (изображений, JSON, XML, конфигов, шрифтов или аудио)." }
+                val report = """
+                    ИЗВЛЕЧЕНИЕ РЕСУРСОВ ЗАВЕРШЕНО
+
+                    Источник: ${queryName(uri)}
+                    Извлечено файлов данных: $extracted
+                    Пропущено записей (включая исполняемый код): $skipped
+                    Объём: ${totalBytes / 1024} КБ
+
+                    В ZIP попадут только выбранные типы обычных ресурсов.
+                    CLASS, DEX, JAR, APK, нативные библиотеки и другие исполняемые файлы не экспортируются.
+                    Защита, лицензирование и проверки целостности не обходятся.
+                """.trimIndent()
+                File(destination, "resource_extraction_report.txt").writeText(report)
+                resourceExportDir = destination
+                setStatus("Ресурсы готовы к сохранению")
+                showResult(report + "
+
+Нажми «Сохранить ресурсы ZIP», чтобы создать архив.")
+                finishProgress("Извлечение ресурсов завершено")
+            } catch (e: Exception) {
+                destination.deleteRecursively()
+                resourceExportDir = null
+                setStatus("Ошибка извлечения ресурсов")
+                showResult("Не удалось извлечь ресурсы: ${e.message}")
+            } finally {
+                archiveCopy.delete()
+            }
+        }.start()
+    }
+
+    private fun createResourceExport() {
+        val root = resourceExportDir
+        if (root == null || !root.isDirectory || root.walkTopDown().none { it.isFile }) {
+            showResult("Сначала выбери JAR/ZIP/APK и извлеки обычные ресурсы.")
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, "BEBEBE_X_resources.zip")
+        }
+        startActivityForResult(intent, CREATE_RESOURCE_ZIP)
+    }
+
+    private fun writeResourceExport(uri: Uri) {
+        Thread {
+            try {
+                val root = resourceExportDir ?: error("Нет подготовленных ресурсов")
+                val files = root.walkTopDown().filter { it.isFile }.toList()
+                var bytes = 0L
+                val output = contentResolver.openOutputStream(uri)
+                    ?: error("Не удалось создать ZIP")
+                ZipOutputStream(BufferedOutputStream(output)).use { zip ->
+                    files.forEach { file ->
+                        val relative = file.relativeTo(root).path.replace('\\', '/')
+                        val safe = safePath(relative) ?: return@forEach
+                        zip.putNextEntry(ZipEntry(safe))
+                        file.inputStream().use { input ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                zip.write(buffer, 0, n)
+                                bytes += n
+                            }
+                        }
+                        zip.closeEntry()
+                    }
+                }
+                finishProgress("Экспорт ресурсов завершён")
+                setStatus("ZIP с ресурсами сохранён")
+                showResult("ЭКСПОРТ РЕСУРСОВ ЗАВЕРШЁН
+
+Файлов: ${files.size}
+Объём: ${bytes / 1024} КБ
+Архив сохранён.")
+            } catch (e: Exception) {
+                setStatus("Ошибка экспорта ресурсов")
+                showResult("Не удалось сохранить ZIP ресурсов: ${e.message}")
+            }
+        }.start()
+    }
+
     private fun createExport() {
         if (resultDir == null || allFiles().isEmpty()) {
             showResult("Нет файлов для экспорта.")
@@ -2348,6 +2505,8 @@ class MainActivity : Activity() {
         private const val PICK_FIRST = 101
         private const val PICK_SECOND = 102
         private const val CREATE_ZIP = 103
+        private const val PICK_RESOURCES = 104
+        private const val CREATE_RESOURCE_ZIP = 105
 
         private const val MAX_BYTES = 512L * 1024L * 1024L
     }
