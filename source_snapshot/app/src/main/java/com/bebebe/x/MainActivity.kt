@@ -639,6 +639,26 @@ class MainActivity : Activity() {
 
                 var decompiled = 0
                 var errors = 0
+                val cfrDiagnostics = File(destination, "cfr_diagnostics.txt")
+                val cfrStartedAt = System.currentTimeMillis()
+                var lastCfrSinkAt = cfrStartedAt
+                var lastCompletedCfrClass = "ещё нет"
+                val runtime = Runtime.getRuntime()
+                cfrDiagnostics.writeText(buildString {
+                    appendLine("BEBEBE X · CFR diagnostics")
+                    appendLine("Archive: $sourceName")
+                    appendLine("CLASS files: ${classFiles.size}")
+                    appendLine("Started: ${java.util.Date(cfrStartedAt)}")
+                    appendLine("Runtime max heap: ${runtime.maxMemory() / 1024 / 1024} MB")
+                    appendLine("Output-sink class is the last completed class, not necessarily the currently executing class.")
+                    appendLine()
+                })
+                fun cfrMemorySnapshot(): String {
+                    val used = (runtime.totalMemory() - runtime.freeMemory()) / 1024 / 1024
+                    val total = runtime.totalMemory() / 1024 / 1024
+                    val max = runtime.maxMemory() / 1024 / 1024
+                    return "heap=${used}MB/${total}MB, max=${max}MB"
+                }
 
                 if (classFiles.isNotEmpty()) {
                     val options = mapOf(
@@ -733,7 +753,17 @@ class MainActivity : Activity() {
 
                                                 synchronized(this@MainActivity) {
                                                     decompiled++
-                                                    updateProgress("CFR · декомпиляция", decompiled + errors, classFiles.size, 2)
+                                                    val now = System.currentTimeMillis()
+                                                    val elapsedSincePrevious = now - lastCfrSinkAt
+                                                    lastCfrSinkAt = now
+                                                    lastCompletedCfrClass = className
+                                                    if (decompiled == 1 || decompiled % 10 == 0) {
+                                                        cfrDiagnostics.appendText(
+                                                            "completed=$decompiled/${classFiles.size}; class=$className; " +
+                                                            "since_previous_output=${elapsedSincePrevious}ms; ${cfrMemorySnapshot()}\n"
+                                                        )
+                                                    }
+                                                    updateProgress("CFR · готово $decompiled/${classFiles.size}", decompiled + errors, classFiles.size, 2)
                                                 }
                                             } else {
                                                 synchronized(this@MainActivity) {
@@ -764,10 +794,20 @@ class MainActivity : Activity() {
                         )
                     } catch (e: Exception) {
                         errors++
-                        showResult("Ошибка CFR: ${e.message}")
+                        cfrDiagnostics.appendText(
+                            "\nCFR EXCEPTION at ${java.util.Date()}: ${e.stackTraceToString()}\n" +
+                            "last_completed_class=$lastCompletedCfrClass\n${cfrMemorySnapshot()}\n"
+                        )
+                        showResult("Ошибка CFR: ${e.message}\nПоследний завершённый класс: $lastCompletedCfrClass\nОтчёт: cfr_diagnostics.txt")
                     }
                 }
 
+                cfrDiagnostics.appendText(
+                    "\nCFR finished: ${java.util.Date()}\n" +
+                    "elapsed_ms=${System.currentTimeMillis() - cfrStartedAt}\n" +
+                    "decompiled=$decompiled; errors=$errors; last_completed_class=$lastCompletedCfrClass\n" +
+                    cfrMemorySnapshot() + "\n"
+                )
                 updateProgress("CFR · завершено", classFiles.size, classFiles.size, 2)
 
                 // Второй движок: Vineflower. Результаты хранятся отдельно от CFR.
