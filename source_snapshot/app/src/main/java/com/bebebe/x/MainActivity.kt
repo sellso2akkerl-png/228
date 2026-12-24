@@ -1877,6 +1877,56 @@ class MainActivity : Activity() {
                 }
                 val methodsByClass = parsedClasses.associate { node -> node.name.replace('/', '.') to node.methods.size }
                 val flaggedMethodsByClass = flaggedMethods.entries.groupBy { it.key.substringBeforeLast('.', "") }
+
+                val entryPointFindings = mutableListOf<String>()
+                val entryPointNames = setOf(
+                    "main", "<clinit>", "init", "onInitialize", "onInitializeClient",
+                    "initialize", "onCreate", "onStart", "onResume", "onEnable",
+                    "onDisable", "register", "registerEvents", "setup"
+                )
+                parsedClasses.forEach { node ->
+                    node.methods.forEach { method ->
+                        val annotationText = (method.visibleAnnotations.orEmpty() + method.invisibleAnnotations.orEmpty())
+                            .joinToString(" ") { it.desc }
+                        val nameMatch = method.name in entryPointNames
+                        val annotationMatch = annotationText.contains("EventHandler", true) ||
+                            annotationText.contains("Subscribe", true) ||
+                            annotationText.contains("Entrypoint", true)
+                        if (nameMatch || annotationMatch) {
+                            val reasons = mutableListOf<String>()
+                            if (nameMatch) reasons.add("имя метода похоже на точку запуска/инициализации")
+                            if (annotationMatch) reasons.add("аннотация похожа на регистрацию события")
+                            entryPointFindings.add(
+                                "${node.name.replace('/', '.') }.${method.name}${method.desc} — ${reasons.joinToString("; ")}"
+                            )
+                        }
+                    }
+                }
+                val entryPointReport = buildString {
+                    appendLine("КАНДИДАТЫ В ТОЧКИ ВХОДА И ИНИЦИАЛИЗАЦИИ")
+                    appendLine("Найдено кандидатов: ${entryPointFindings.size}")
+                    appendLine("Это эвристический список по именам методов и дескрипторам аннотаций.")
+                    appendLine("Кандидат не обязательно вызывается при запуске; обфускация может скрыть реальные точки входа.")
+                    appendLine()
+                    entryPointFindings.distinct().sorted().take(500).forEach { appendLine("• $it") }
+                    if (entryPointFindings.size > 500) appendLine("Показаны первые 500 кандидатов.")
+                }
+                val extensionCounts = files.groupingBy { it.extension.lowercase().ifBlank { "[без расширения]" } }.eachCount()
+                val coverageReport = buildString {
+                    appendLine("ПОКРЫТИЕ И ОГРАНИЧЕНИЯ СТАТИЧЕСКОГО АНАЛИЗА")
+                    appendLine("Всего файлов в обработанном каталоге: ${files.size}")
+                    appendLine("CLASS: ${classFiles.size}; успешно разобрано: ${parsedClasses.size}; ошибки: ${parseErrors.size}")
+                    appendLine("DEX: ${dexFiles.size}; инструкции DEX этим анализатором не разбираются.")
+                    appendLine("Доля успешно разобранных CLASS: ${if (classFiles.isEmpty()) "нет CLASS" else "${parsedClasses.size * 100 / classFiles.size}%"}")
+                    appendLine("Другие типы файлов по расширениям:")
+                    extensionCounts.entries.filter { it.key !in setOf("class", "dex") }
+                        .sortedByDescending { it.value }.take(30)
+                        .forEach { appendLine("  • ${it.key}: ${it.value}") }
+                    appendLine()
+                    appendLine("Покрытие ограничено JVM CLASS, доступными строками и прямыми ссылками ASM.")
+                    appendLine("Не анализируются инструкции DEX, нативный машинный код, сетевое поведение во время выполнения и удалённые компоненты.")
+                    appendLine("Отсутствие совпадений не доказывает отсутствие функции или механизма защиты.")
+                }
                 val classMapReport = buildString {
                     appendLine("КАРТА КЛАССОВ И СТАТИЧЕСКИХ СВЯЗЕЙ")
                     appendLine("Разобрано классов: ${parsedClasses.size}")
@@ -2108,8 +2158,10 @@ class MainActivity : Activity() {
                 File(root, "protection_method_map.txt").writeText(methodMapReport)
                 File(root, "protection_class_map.txt").writeText(classMapReport)
                 File(root, "protection_api_map.txt").writeText(apiMapReport)
+                File(root, "protection_entry_points.txt").writeText(entryPointReport)
+                File(root, "protection_coverage_report.txt").writeText(coverageReport)
                 setStatus("Глубокий анализ защиты завершён")
-                showResult(report + "\n\nОтчёты сохранены: protection_analysis_report.txt, protection_method_map.txt, protection_class_map.txt и protection_api_map.txt")
+                showResult(report + "\n\nОтчёты сохранены: protection_analysis_report.txt, protection_method_map.txt, protection_class_map.txt, protection_api_map.txt, protection_entry_points.txt и protection_coverage_report.txt")
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Exception) {
                 setStatus("Ошибка анализа защиты")
