@@ -205,6 +205,10 @@ class MainActivity : Activity() {
             createCrashLogExport()
         }
 
+        addButton(content, "Сохранить журнал CFR") {
+            createCfrMonitorExport()
+        }
+
         addButton(content, "Просмотр файлов") {
             showFiles()
         }
@@ -488,7 +492,41 @@ class MainActivity : Activity() {
             CREATE_ZIP -> writeExport(uri)
             CREATE_RESOURCE_ZIP -> writeResourceExport(uri)
             CREATE_CRASH_LOG -> writeCrashLogExport(uri)
+            CREATE_CFR_MONITOR -> writeCfrMonitorExport(uri)
         }
+    }
+
+    private fun createCfrMonitorExport() {
+        val source = resultDir?.let { File(it, "cfr_monitor.txt") }
+        if (source == null || !source.isFile || source.length() == 0L) {
+            showResult("Журнал CFR пока не найден. Сначала запусти анализ CFR; файл появится в папке результатов.")
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "BEBEBE_X_cfr_monitor.txt")
+        }
+        startActivityForResult(intent, CREATE_CFR_MONITOR)
+    }
+
+    private fun writeCfrMonitorExport(uri: Uri) {
+        Thread {
+            try {
+                val source = resultDir?.let { File(it, "cfr_monitor.txt") }
+                    ?: error("Папка результатов не найдена")
+                if (!source.isFile) error("Файл cfr_monitor.txt не найден")
+                contentResolver.openOutputStream(uri)?.use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                } ?: error("Не удалось открыть файл для записи")
+                runOnUiThread {
+                    setStatus("Журнал CFR сохранён")
+                    showResult("Файл BEBEBE_X_cfr_monitor.txt сохранён.")
+                }
+            } catch (e: Exception) {
+                runOnUiThread { showResult("Ошибка сохранения журнала CFR: ${e.message}") }
+            }
+        }.start()
     }
 
     private fun installCrashDiagnosticsHandler() {
@@ -876,8 +914,8 @@ class MainActivity : Activity() {
                             } catch (oom: OutOfMemoryError) {
                                 errors++
                                 cfrDiagnostics.appendText(
-                                    "CLASS_OOM: index=\${index + 1}; file=\${classFile.name}; " +
-                                        "message=\${oom.message}; \${cfrMemorySnapshot()}\n" +
+                                    "CLASS_OOM: index=${index + 1}; file=${classFile.name}; " +
+                                        "message=${oom.message}; ${cfrMemorySnapshot()}\n" +
                                         oom.stackTraceToString() + "\n"
                                 )
                                 updateProgress(
@@ -3116,6 +3154,7 @@ function apply(){let n=0;for(const r of rows){const ok=(!cat.value||r.dataset.ca
         private const val PICK_RESOURCES = 104
         private const val CREATE_RESOURCE_ZIP = 105
         private const val CREATE_CRASH_LOG = 106
+        private const val CREATE_CFR_MONITOR = 107
 
         private const val MAX_BYTES = 512L * 1024L * 1024L
     }
