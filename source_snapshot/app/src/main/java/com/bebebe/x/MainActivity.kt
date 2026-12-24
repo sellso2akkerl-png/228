@@ -498,7 +498,7 @@ class MainActivity : Activity() {
                 val crashFile = File(filesDir, "bebebe_crash_log.txt")
                 crashFile.appendText(
                     "\n=== APP CRASH ===\n" +
-                    "time=\${java.util.Date()}\nthread=\${thread.name}\n" +
+                    "time=${java.util.Date()}\nthread=${thread.name}\n" +
                     throwable.stackTraceToString() + "\n"
                 )
             } catch (_: Throwable) { }
@@ -529,7 +529,7 @@ class MainActivity : Activity() {
                     showResult("Файл BEBEBE_X_crash_log.txt сохранён.")
                 }
             } catch (e: Exception) {
-                runOnUiThread { showResult("Ошибка сохранения журнала: \${e.message}") }
+                runOnUiThread { showResult("Ошибка сохранения журнала: ${e.message}") }
             }
         }.start()
     }
@@ -843,10 +843,10 @@ class MainActivity : Activity() {
                                     val memory = ActivityManager.MemoryInfo()
                                     (getSystemService(ACTIVITY_SERVICE) as ActivityManager)
                                         .getMemoryInfo(memory)
-                                    "monitor_time=\${java.util.Date()}; completed=\${decompiled}/\${classFiles.size}; " +
-                                        "errors=\${errors}; last_completed=\${lastCompletedCfrClass}; " +
-                                        "\${cfrMemorySnapshot()}; device_available_mb=\${memory.availMem / 1024 / 1024}; " +
-                                        "low_memory=\${memory.lowMemory}\n"
+                                    "monitor_time=${java.util.Date()}; completed=${decompiled}/${classFiles.size}; " +
+                                        "errors=${errors}; last_completed=${lastCompletedCfrClass}; " +
+                                        "${cfrMemorySnapshot()}; device_available_mb=${memory.availMem / 1024 / 1024}; " +
+                                        "low_memory=${memory.lowMemory}\n"
                                 }
                                 cfrDiagnostics.appendText(snapshot)
                                 File(destination, "cfr_monitor.txt").appendText(snapshot)
@@ -854,7 +854,7 @@ class MainActivity : Activity() {
                                 break
                             } catch (monitorError: Exception) {
                                 try {
-                                    cfrDiagnostics.appendText("monitor_error=\${monitorError.stackTraceToString()}\n")
+                                    cfrDiagnostics.appendText("monitor_error=${monitorError.stackTraceToString()}\n")
                                 } catch (_: Exception) { }
                             }
                         }
@@ -869,10 +869,10 @@ class MainActivity : Activity() {
                     } catch (e: Exception) {
                         errors++
                         cfrDiagnostics.appendText(
-                            "\nCFR EXCEPTION at \${java.util.Date()}: \${e.stackTraceToString()}\n" +
-                            "last_completed_class=$lastCompletedCfrClass\n\${cfrMemorySnapshot()}\n"
+                            "\nCFR EXCEPTION at ${java.util.Date()}: ${e.stackTraceToString()}\n" +
+                            "last_completed_class=$lastCompletedCfrClass\n${cfrMemorySnapshot()}\n"
                         )
-                        showResult("Ошибка CFR: \${e.message}\nПоследний завершённый класс: $lastCompletedCfrClass\nОтчёт: cfr_diagnostics.txt")
+                        showResult("Ошибка CFR: ${e.message}\nПоследний завершённый класс: $lastCompletedCfrClass\nОтчёт: cfr_diagnostics.txt")
                     } finally {
                         monitorRunning.set(false)
                         monitor.interrupt()
