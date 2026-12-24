@@ -865,7 +865,45 @@ class MainActivity : Activity() {
                             .withOptions(options)
                             .withOutputSink(sinkFactory)
                             .build()
-                        driver.analyse(classFiles.map { it.absolutePath })
+                        classFiles.forEachIndexed { index, classFile ->
+                            cfrDiagnostics.appendText(
+                                "starting_class=\${index + 1}/\${classFiles.size}; file=\${classFile.name}; \${cfrMemorySnapshot()}\n"
+                            )
+                            try {
+                                val driver = CfrDriver.Builder()
+                                    .withOptions(options)
+                                    .withOutputSink(sinkFactory)
+                                    .build()
+                                driver.analyse(listOf(classFile.absolutePath))
+                            } catch (oom: OutOfMemoryError) {
+                                errors++
+                                cfrDiagnostics.appendText(
+                                    "CLASS_OOM: index=\${index + 1}; file=\${classFile.name}; " +
+                                        "message=\${oom.message}; \${cfrMemorySnapshot()}\n" +
+                                        oom.stackTraceToString() + "\n"
+                                )
+                                updateProgress(
+                                    "CFR · пропуск класса из-за памяти",
+                                    decompiled + errors,
+                                    classFiles.size,
+                                    2
+                                )
+                                System.gc()
+                            } catch (classError: Exception) {
+                                errors++
+                                cfrDiagnostics.appendText(
+                                    "CLASS_ERROR: index=\${index + 1}; file=\${classFile.name}; " +
+                                        "\${classError.stackTraceToString()}\n"
+                                )
+                                updateProgress(
+                                    "CFR · ошибка класса",
+                                    decompiled + errors,
+                                    classFiles.size,
+                                    2
+                                )
+                            }
+                            if ((index + 1) % 20 == 0) System.gc()
+                        }
                     } catch (e: Exception) {
                         errors++
                         cfrDiagnostics.appendText(
