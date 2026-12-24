@@ -508,7 +508,7 @@ class MainActivity : Activity() {
                 val root = File(filesDir, "bebebe_output")
                 if (!root.exists()) root.mkdirs()
                 File(root, "app_crash_log.txt").appendText(
-                    "\nUNCAUGHT EXCEPTION: ${}java.util.Date()}\nthread=${}thread.name}\n" +
+                    "\nUNCAUGHT EXCEPTION: ${java.util.Date()}\nthread=${thread.name}\n" +
                     throwable.stackTraceToString() + "\n"
                 )
             } catch (_: Throwable) { }
@@ -522,8 +522,8 @@ class MainActivity : Activity() {
         val maxHeap = runtime.maxMemory() / 1024 / 1024
         val info = ActivityManager.MemoryInfo()
         (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
-        return "heap=${}used}MB/${}maxHeap}MB; device_available=${}info.availMem / 1024 / 1024}MB; " +
-            "device_total=${}info.totalMem / 1024 / 1024}MB; low_memory=${}info.lowMemory}"
+        return "heap=${used}MB/${maxHeap}MB; device_available=${info.availMem / 1024 / 1024}MB; " +
+            "device_total=${info.totalMem / 1024 / 1024}MB; low_memory=${info.lowMemory}"
     }
 
     private fun createDiagnosticsExport() {
@@ -549,11 +549,11 @@ class MainActivity : Activity() {
                     ?: error("Не удалось создать файл диагностики")
                 output.bufferedWriter().use { writer ->
                     writer.appendLine("BEBEBE X · объединённая диагностика")
-                    writer.appendLine("Exported: ${}java.util.Date()}")
+                    writer.appendLine("Exported: ${java.util.Date()}")
                     if (existing.isEmpty()) writer.appendLine("Файлы диагностики пока не найдены.")
                     existing.forEach { file ->
                         writer.appendLine()
-                        writer.appendLine("===== ${}file.name} =====")
+                        writer.appendLine("===== ${file.name} =====")
                         writer.appendLine(file.readText())
                     }
                 }
@@ -561,7 +561,7 @@ class MainActivity : Activity() {
                 showResult("Файл BEBEBE_X_diagnostics.txt сохранён. Отправь его сюда.")
             } catch (e: Exception) {
                 setStatus("Не удалось сохранить диагностику")
-                showResult("Ошибка экспорта диагностики: ${}e.message}")
+                showResult("Ошибка экспорта диагностики: ${e.message}")
             }
         }.start()
     }
@@ -850,8 +850,8 @@ class MainActivity : Activity() {
                                 Thread.sleep(2500)
                                 if (cfrMonitorRunning.get()) {
                                     val snapshot = synchronized(this@MainActivity) {
-                                        "monitor_time=${}java.util.Date()}; completed=${}decompiled}/${}classFiles.size}; " +
-                                            "last_completed=${}lastCompletedCfrClass}; ${}cfrMemorySnapshot()}\n"
+                                        "monitor_time=${java.util.Date()}; completed=${decompiled}/${classFiles.size}; " +
+                                            "last_completed=${lastCompletedCfrClass}; ${cfrMemorySnapshot()}\n"
                                     }
                                     cfrDiagnostics.appendText(snapshot)
                                     File(destination, "cfr_monitor.txt").appendText(snapshot)
@@ -859,7 +859,7 @@ class MainActivity : Activity() {
                             } catch (_: InterruptedException) {
                                 break
                             } catch (monitorError: Exception) {
-                                try { cfrDiagnostics.appendText("monitor_error=${}monitorError.message}\n") } catch (_: Exception) { }
+                                try { cfrDiagnostics.appendText("monitor_error=${monitorError.message}\n") } catch (_: Exception) { }
                             }
                         }
                     }
@@ -873,10 +873,10 @@ class MainActivity : Activity() {
                     } catch (e: Exception) {
                         errors++
                         cfrDiagnostics.appendText(
-                            "\nCFR EXCEPTION at ${}java.util.Date()}: ${}e.stackTraceToString()}\n" +
-                            "last_completed_class=${}lastCompletedCfrClass}\n${}cfrMemorySnapshot()}\n"
+                            "\nCFR EXCEPTION at ${java.util.Date()}: ${e.stackTraceToString()}\n" +
+                            "last_completed_class=${lastCompletedCfrClass}\n${cfrMemorySnapshot()}\n"
                         )
-                        showResult("Ошибка CFR: ${}e.message}\nПоследний завершённый класс: ${}lastCompletedCfrClass}\nОтчёт: cfr_diagnostics.txt")
+                        showResult("Ошибка CFR: ${e.message}\nПоследний завершённый класс: ${lastCompletedCfrClass}\nОтчёт: cfr_diagnostics.txt")
                     } finally {
                         cfrMonitorRunning.set(false)
                         cfrMonitor.interrupt()
