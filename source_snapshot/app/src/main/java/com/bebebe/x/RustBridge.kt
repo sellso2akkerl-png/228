@@ -22,8 +22,9 @@ object RustBridge {
     external fun nativeAnalyzeModuleInventory(resultDirectory: String): String
 
     external fun nativeAnalyzeProtectionDirectory(resultDirectory: String): String
-}
-
     external fun nativeAnalyzeDirectory(resultDirectory: String): String
+
     external fun nativeCompareDirectories(firstDirectory: String, secondDirectory: String, reportDirectory: String): String
+
     external fun nativeSearchDirectory(resultDirectory: String, query: String): String
+}
