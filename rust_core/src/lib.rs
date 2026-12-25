@@ -265,6 +265,92 @@ fn collect_files_limited(dir: &Path, extension: &str, out: &mut Vec<PathBuf>, li
 }
 
 
+
+#[derive(Debug,Clone,Serialize)]
+pub struct ClassGraphSummary{
+    pub classes_parsed:usize,pub classes_with_errors:usize,pub methods:usize,
+    pub invocation_sites:usize,pub internal_method_links:usize,pub unresolved_method_links:usize,
+    pub entry_point_candidates:usize,pub api_families:BTreeMap<String,usize>,
+}
+
+pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,String>{
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    if !root.is_dir(){return Err("Analysis directory does not exist".to_owned());}
+    let mut files=Vec::new();collect_files_limited(&root,"class",&mut files,20_000)?;
+    let mut total=0u64;let mut methods_set=std::collections::BTreeSet::new();
+    let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,methods:0,invocation_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,api_families:BTreeMap::new()};
+    let mut class_lines=Vec::new();let mut entry_lines=Vec::new();
+    for file in &files{
+        let size=match fs::metadata(file){Ok(v)=>v.len(),Err(_)=>{summary.classes_with_errors+=1;continue;}};
+        if size>8*1024*1024{summary.classes_with_errors+=1;continue;}
+        total=total.saturating_add(size);if total>MAX_TOTAL_UNCOMPRESSED{break;}
+        let data=match fs::read(file){Ok(v)=>v,Err(_)=>{summary.classes_with_errors+=1;continue;}};
+        let class=match inspect_class_structure(&data){Ok(v)=>v,Err(_)=>{summary.classes_with_errors+=1;continue;}};
+        summary.classes_parsed+=1;summary.methods+=class.methods.len();
+        if class_lines.len()<10_000{class_lines.push(format!("{} extends {} implements {}",class.class_name,class.super_name.as_deref().unwrap_or("<none>"),class.interfaces.join(", ")));}
+        for method in &class.methods{
+            methods_set.insert(format!("{}#{}{}",class.class_name,method.name,method.descriptor));
+            if ["main","init","onInitialize","onEnable","onDisable","onCreate","premain","agentmain"].contains(&method.name.as_str()){
+                summary.entry_point_candidates+=1;
+                if entry_lines.len()<10_000{entry_lines.push(format!("{}#{}{} [name heuristic]",class.class_name,method.name,method.descriptor));}
+            }
+        }
+    }
+    let mut method_lines=Vec::new();let mut api_lines=BTreeMap::<String,Vec<String>>::new();
+    let mut edge_samples=0usize;
+    for file in &files{
+        let size=match fs::metadata(file){Ok(v)=>v.len(),Err(_)=>continue};
+        if size>8*1024*1024{continue;}
+        let data=match fs::read(file){Ok(v)=>v,Err(_)=>continue};
+        let class=match inspect_class_structure(&data){Ok(v)=>v,Err(_)=>continue};
+        for method in &class.methods{
+            let source=format!("{}#{}{}",class.class_name,method.name,method.descriptor);
+            for target in &method.invocations{
+                summary.invocation_sites+=1;
+                if target.kind!="invokedynamic"{
+                    let key=format!("{}#{}{}",target.owner,target.name,target.descriptor);
+                    if methods_set.contains(&key){summary.internal_method_links+=1;}else{summary.unresolved_method_links+=1;}
+                }
+                let owner=target.owner.to_ascii_lowercase();let name=target.name.to_ascii_lowercase();
+                let family=if owner.contains("reflect")||owner.contains("methodhandles")||name.contains("forname"){"reflection/dynamic"}
+                    else if owner.contains("classloader")||owner.contains("dexclassloader")||name.contains("defineclass")||name=="loadclass"{"dynamic loading"}
+                    else if owner.contains("android/os/debug")||name.contains("isdebuggerconnected")||owner.contains("managementfactory"){"debugger/runtime"}
+                    else if owner.contains("messagedigest")||name.contains("signature")||name.contains("checksum"){"integrity/digest"}
+                    else if owner.contains("javax/crypto")||name.contains("getinstance")&&owner.contains("key"){"cryptography"}
+                    else if name=="load"||name=="loadlibrary"&&owner.contains("system")||owner.contains("runtime")&&name=="load"{"native loading"}
+                    else if owner.contains("java/net")||owner.contains("okhttp")||owner.contains("retrofit")||owner.contains("socket"){"network"}
+                    else{"other"};
+                *summary.api_families.entry(family.to_owned()).or_insert(0)+=1;
+                if family!="other"{
+                    let bucket=api_lines.entry(family.to_owned()).or_default();
+                    if bucket.len()<100{bucket.push(format!("{source} -> {}#{}{}",target.owner,target.name,target.descriptor));}
+                }
+                if edge_samples<100_000{method_lines.push(format!("{source} -> {}#{}{} [{}]",target.owner,target.name,target.descriptor,target.kind));edge_samples+=1;}
+            }
+        }
+    }
+    let mut method_report=format!("RUST JVM METHOD INVOCATION MAP\nClasses parsed: {}\nClasses with errors: {}\nMethods: {}\nDirect invocation sites: {}\nResolved internal method links: {}\nUnresolved/external links: {}\n\n",
+        summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.invocation_sites,summary.internal_method_links,summary.unresolved_method_links);
+    for line in &method_lines{method_report.push_str(line);method_report.push('\n');}
+    let mut class_report=format!("RUST CLASS MAP\nClasses parsed: {}\n\n",summary.classes_parsed);
+    for line in &class_lines{class_report.push_str(line);class_report.push('\n');}
+    let mut api_report=String::from("RUST API FAMILY MAP\nCounts are direct bytecode invocation-site heuristics.\n\n");
+    for (family,count) in &summary.api_families{
+        api_report.push_str(&format!("{family}: {count}\n"));
+        if let Some(samples)=api_lines.get(family){for sample in samples{api_report.push_str("  ");api_report.push_str(sample);api_report.push('\n');}}
+    }
+    let mut entry_report=format!("ENTRY-POINT CANDIDATES (NAME HEURISTICS)\nCandidates: {}\nNot proof of reachability or execution.\n\n",summary.entry_point_candidates);
+    for line in &entry_lines{entry_report.push_str(line);entry_report.push('\n');}
+    let coverage=format!("RUST BYTECODE COVERAGE\nCLASS files found: {}\nParsed: {}\nParse/size/read errors: {}\nMethods: {}\nInvocation sites: {}\n\nLimits: 20,000 CLASS files, 8 MiB each, 512 MiB aggregate input.\nOnly direct invoke instructions are decoded; control flow, reflection targets, bootstrap handles and runtime-generated calls are not fully resolved.\n",
+        files.len(),summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.invocation_sites);
+    fs::write(root.join("protection_method_map.txt"),method_report).map_err(|e|e.to_string())?;
+    fs::write(root.join("protection_class_map.txt"),class_report).map_err(|e|e.to_string())?;
+    fs::write(root.join("protection_api_map.txt"),api_report).map_err(|e|e.to_string())?;
+    fs::write(root.join("protection_entry_points.txt"),entry_report).map_err(|e|e.to_string())?;
+    fs::write(root.join("protection_coverage_report.txt"),coverage).map_err(|e|e.to_string())?;
+    Ok(summary)
+}
+
 /// Static protection indicators over extracted CLASS files; no method-level CFG.
 pub fn scan_class_directory_protection(root: &Path) -> Result<ProtectionScanReport, String> {
     if !root.is_dir() { return Err("Analysis directory does not exist".to_owned()); }
