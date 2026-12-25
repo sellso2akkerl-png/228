@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
@@ -238,6 +239,7 @@ pub struct ModuleInventorySummary {
     pub matched_by_path: usize,
     pub matched_by_text_only: usize,
     pub no_evidence: usize,
+    pub heuristic_categories: BTreeMap<String, Vec<String>>,
     pub premium_count: usize,
     pub hidden_count: usize,
     pub entries: Vec<ModuleEvidence>,
@@ -300,6 +302,13 @@ fn write_inventory_outputs(root: &Path, summary: &ModuleInventorySummary) -> Res
         summary.java_oversized, summary.java_errors, summary.catalog_items, summary.premium_count,
         summary.hidden_count, summary.matched_by_path, summary.matched_by_text_only, summary.no_evidence));
     report.push_str("Сопоставление статическое и эвристическое. Оно не подтверждает наличие или работоспособность реализации; обфускация и динамическая регистрация могут скрывать связи.\n\n");
+    report.push_str("\n=== ЭВРИСТИЧЕСКИЙ ПОИСК ПО JAVA ===\n");
+    report.push_str(&format!("Java-файлов: {} · крупных пропущено: {} · ошибок чтения: {}\n", summary.java_scanned, summary.java_oversized, summary.java_errors));
+    for (category, hits) in &summary.heuristic_categories {
+        report.push_str(&format!("\n--- {} ({}) ---\n", category, hits.len()));
+        if hits.is_empty() { report.push_str("Совпадений не найдено.\n"); }
+        for hit in hits { report.push_str(&format!("{}\n", hit)); }
+    }
     for entry in &summary.entries {
         report.push_str(&format!("• {} [{}] — {}\n  Категория: {}\n  Источник: {}\n",
             entry.item.name, [if entry.item.premium {"premium"} else {""}, if entry.item.hidden {"hidden"} else {""}].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(", "),
@@ -337,6 +346,18 @@ pub fn analyze_module_inventory(root: &Path) -> Result<ModuleInventorySummary, S
         if path.is_dir() { collect_files_limited(&path, "java", &mut java_files, 20_000)?; }
     }
     let mut evidence: Vec<ModuleEvidence> = catalog.into_iter().map(|item| ModuleEvidence { item, status:"no_static_match".to_owned(), path_matches:Vec::new(), text_matches:Vec::new() }).collect();
+    let category_rules: [(&str, &[&str]); 8] = [
+        ("Combat", &["combat","killaura","aimassist","autoclick","triggerbot","velocity","reach","critical","autototem","antiknockback"]),
+        ("Misc", &["misc","middleclick","spammer","macro","autoreconnect","chat","friend","waypoint"]),
+        ("Movement", &["movement","speed","flight","fly","sprint","step","jesus","strafe","noslow","longjump"]),
+        ("Player", &["player","inventory","scaffold","autoeat","fastplace","nofall","blink"]),
+        ("Render", &["render","esp","hud","nametag","tracers","chams","shader","overlay","fullbright"]),
+        ("World", &["world","timer","weather","xray","block","chunk","nuker","scanhud"]),
+        ("Exploit", &["exploit","packet","crash","desync","bypass","disabler"]),
+        ("Utility", &["utility","config","module","command","setting","toggle"]),
+    ];
+    let mut heuristic_categories: BTreeMap<String, Vec<String>> = category_rules.iter()
+        .map(|(name, _)| ((*name).to_owned(), Vec::new())).collect();
     let mut java_scanned=0usize; let mut java_oversized=0usize; let mut java_errors=0usize;
     for file in java_files {
         let size=file.metadata().map(|m|m.len()).unwrap_or(u64::MAX);
@@ -346,6 +367,17 @@ pub fn analyze_module_inventory(root: &Path) -> Result<ModuleInventorySummary, S
         let relative=file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().replace('\\', "/");
         let path_lower=relative.to_lowercase();
         let compact_path:String=path_lower.chars().filter(|c|c.is_ascii_alphanumeric()).collect();
+        for (category, words) in &category_rules {
+            let matched: Vec<&str> = words.iter().copied().filter(|word| {
+                path_lower.split(|ch: char| !ch.is_ascii_alphanumeric()).any(|part| part == *word)
+                    || text.split(|ch: char| !ch.is_ascii_alphanumeric()).any(|part| part == *word)
+            }).take(4).collect();
+            if !matched.is_empty() {
+                let bucket = heuristic_categories.get_mut(*category).expect("category initialized");
+                let line = format!("{}  [{}]", relative, matched.join(", "));
+                if bucket.len() < 250 && !bucket.contains(&line) { bucket.push(line); }
+            }
+        }
         for entry in &mut evidence {
             let name=entry.item.name.to_lowercase();
             let compact:String=name.chars().filter(|c|c.is_ascii_alphanumeric()).collect();
@@ -364,7 +396,7 @@ pub fn analyze_module_inventory(root: &Path) -> Result<ModuleInventorySummary, S
     }
     let summary=ModuleInventorySummary {
         json_scanned,json_oversized,json_errors,java_scanned,java_oversized,java_errors,
-        catalog_items:evidence.len(),matched_by_path,matched_by_text_only,no_evidence,
+        catalog_items:evidence.len(),matched_by_path,matched_by_text_only,no_evidence,heuristic_categories,
         premium_count:evidence.iter().filter(|e|e.item.premium).count(),
         hidden_count:evidence.iter().filter(|e|e.item.hidden).count(),entries:evidence
     };
@@ -1731,7 +1763,16 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeModuleInventory
         .map(|value| value.to_string_lossy().into_owned())
         .map_err(|error| error.to_string())
         .and_then(|path| analyze_module_inventory(Path::new(&path)))
-        .and_then(|summary| serde_json::to_string(&summary).map_err(|e| e.to_string()));
+        .and_then(|summary| serde_json::to_string(&serde_json::json!({
+            "json_scanned": summary.json_scanned,
+            "java_scanned": summary.java_scanned,
+            "catalog_items": summary.catalog_items,
+            "matched_by_path": summary.matched_by_path,
+            "matched_by_text_only": summary.matched_by_text_only,
+            "no_evidence": summary.no_evidence,
+            "premium_count": summary.premium_count,
+            "hidden_count": summary.hidden_count
+        })).map_err(|e| e.to_string()));
     let output = result.unwrap_or_else(|error| serde_json::json!({"error": error}).to_string());
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
