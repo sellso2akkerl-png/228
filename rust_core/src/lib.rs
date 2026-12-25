@@ -639,6 +639,45 @@ pub fn html_escape(value: &str) -> String {
 
 /// Extracts only allowlisted non-executable resources. Each path is checked
 /// before writing; total expanded bytes are capped independently of ZIP claims.
+
+pub fn extract_archive_all<R: Read + Seek>(reader: R, output_dir: &Path) -> Result<usize,String> {
+    let mut archive=zip::ZipArchive::new(reader).map_err(|e|format!("ZIP open failed: {e}"))?;
+    if archive.len()>MAX_ENTRIES{return Err(format!("Archive has {} entries; limit is {}",archive.len(),MAX_ENTRIES));}
+    fs::create_dir_all(output_dir).map_err(|e|e.to_string())?;
+    let root=output_dir.canonicalize().map_err(|e|e.to_string())?;
+    let mut count=0usize; let mut total=0u64; let mut buf=[0u8;32768];
+    for index in 0..archive.len(){
+        let mut entry=archive.by_index(index).map_err(|e|format!("ZIP entry {index}: {e}"))?;
+        let name=entry.name().to_owned();
+        if !is_safe_archive_path(&name){continue;}
+        if entry.unix_mode().map(|m|(m&0o170000)==0o120000).unwrap_or(false){continue;}
+        let destination=root.join(Path::new(&name));
+        if !destination.starts_with(&root){return Err(format!("Unsafe archive path: {name}"));}
+        if entry.is_dir(){
+            fs::create_dir_all(&destination).map_err(|e|format!("Create directory {name}: {e}"))?;
+            let canonical=destination.canonicalize().map_err(|e|e.to_string())?;
+            if !canonical.starts_with(&root){return Err(format!("Directory escapes output: {name}"));}
+            continue;
+        }
+        if let Some(parent)=destination.parent(){
+            fs::create_dir_all(parent).map_err(|e|format!("Create parent for {name}: {e}"))?;
+            let canonical=parent.canonicalize().map_err(|e|e.to_string())?;
+            if !canonical.starts_with(&root){return Err(format!("Parent escapes output: {name}"));}
+        }
+        let mut output=OpenOptions::new().write(true).create_new(true).open(&destination)
+            .map_err(|e|format!("Create extracted file {name}: {e}"))?;
+        loop{
+            let n=entry.read(&mut buf).map_err(|e|format!("Read {name}: {e}"))?;
+            if n==0{break;}
+            total=total.saturating_add(n as u64);
+            if total>MAX_TOTAL_UNCOMPRESSED{return Err("Archive extraction exceeds 512 MiB limit".to_owned());}
+            output.write_all(&buf[..n]).map_err(|e|format!("Write {name}: {e}"))?;
+        }
+        count+=1;
+    }
+    Ok(count)
+}
+
 pub fn extract_resources<R: Read + Seek>(reader: R, output_dir: &Path) -> Result<usize, String> {
     let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("ZIP open failed: {e}"))?;
     if archive.len() > MAX_ENTRIES {
@@ -1987,7 +2026,23 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeInspectArchive(
 /// Extracts allowlisted non-executable resources through the Rust core.
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeExtractResources(
+pub extern "system" fn 
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeExtractArchive(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    archive_path: jni::objects::JString, output_dir: jni::objects::JString
+) -> jni::sys::jstring {
+    let a=env.get_string(&archive_path).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let d=env.get_string(&output_dir).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let result=a.and_then(|a|d.and_then(|d|File::open(a).map_err(|e|e.to_string())
+        .and_then(|file|extract_archive_all(file,Path::new(&d)))))
+        .map(|files|serde_json::json!({"files":files}).to_string());
+    let out=result.unwrap_or_else(|e|serde_json::json!({"error":e}).to_string());
+    match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
+}
+
+Java_com_bebebe_x_RustBridge_nativeExtractResources(
     mut env: jni::JNIEnv,
     _receiver: jni::objects::JObject,
     archive_path: jni::objects::JString,
