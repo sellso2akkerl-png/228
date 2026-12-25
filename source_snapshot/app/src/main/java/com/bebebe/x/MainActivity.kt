@@ -163,10 +163,10 @@ class MainActivity : Activity() {
             orientation = RadioGroup.VERTICAL
         }
         val modeLabels = listOf(
-            "Быстрый · CFR + ASM",
-            "Vineflower отдельно · CFR + Vineflower + ASM",
-            "Procyon отдельно · CFR + Procyon + ASM",
-            "Полный · CFR + Vineflower + Procyon + ASM"
+            "Быстрый · CFR + Rust-анализ",
+            "Vineflower отдельно · CFR + Vineflower + Rust-анализ",
+            "Procyon отдельно · CFR + Procyon + Rust-анализ",
+            "Полный · CFR + Vineflower + Procyon + Rust-анализ"
         )
         modeLabels.forEachIndexed { index, caption ->
             modeChoices.addView(RadioButton(this).apply {
@@ -1310,7 +1310,7 @@ class MainActivity : Activity() {
                     Ошибок Procyon: $procyonErrors
                     Резервных Java для Procyon: $procyonFallbacks
 
-                    ASM: проверено $asmOk, ошибок $asmErrors
+                    Rust: проверено $asmOk CLASS, ошибок $asmErrors
                     Лучших Java-файлов: $bestCount
                     Сравнено результатов: $comparisonRows
 
