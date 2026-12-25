@@ -1219,6 +1219,18 @@ pub fn create_class_index_jar(source_dir:&Path,output_file:&Path)->Result<(usize
     Ok((count,total))
 }
 
+pub fn read_class_bytes_bounded(path:&Path)->Result<Vec<u8>,String>{
+    let mut file=File::open(path).map_err(|e|e.to_string())?;
+    let size=file.metadata().map_err(|e|e.to_string())?.len();
+    const LIMIT:u64=16*1024*1024;
+    if size==0||size>LIMIT{return Err("CLASS file is empty or exceeds 16 MiB Procyon read limit".to_owned());}
+    let mut bytes=Vec::with_capacity(size as usize);
+    file.take(LIMIT+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len() as u64>LIMIT{return Err("CLASS file grew beyond 16 MiB read limit".to_owned());}
+    if bytes.get(0..4)!=Some(&[0xCA,0xFE,0xBA,0xBE]){return Err("Invalid JVM CLASS magic".to_owned());}
+    Ok(bytes)
+}
+
 pub fn minimal_sentinel_class_bytes()->Vec<u8>{
     let mut out=vec![0xCA,0xFE,0xBA,0xBE,0,0,0,52,0,5];
     let name="bebebe/internal/MissingClassSentinel";
@@ -2814,6 +2826,19 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSentinelClassBytes(
 ) -> jni::sys::jbyteArray {
     let bytes=minimal_sentinel_class_bytes();
     match env.byte_array_from_slice(&bytes){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeReadClassBytes(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, path: jni::objects::JString
+) -> jni::sys::jbyteArray {
+    let result=env.get_string(&path).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string())
+        .and_then(|p|read_class_bytes_bounded(Path::new(&p)));
+    match result {
+        Ok(bytes)=>match env.byte_array_from_slice(&bytes){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()},
+        Err(_)=>std::ptr::null_mut(),
+    }
 }
 
 #[cfg(target_os = "android")]
