@@ -38,6 +38,8 @@ object RustBridge {
 
     external fun nativeCreateClassIndexJar(sourceDirectory: String, outputJar: String): String
 
+    external fun nativeWriteDecompilerJava(resultDirectory: String, engine: String, className: String, source: String): String
+
     external fun nativeCreateRecoveredProject(resultDirectory: String): String
 
     external fun nativeSentinelClassBytes(): ByteArray
