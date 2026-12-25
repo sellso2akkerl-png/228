@@ -413,7 +413,7 @@ pub fn analyze_directory_reports(root: &Path) -> Result<DirectoryAnalysisSummary
     dep.push_str("\nПАКЕТЫ:\n");
     for p in files.iter().filter(|p| ext(p)=="class") {
         if let Some(parent) = p.parent().and_then(|v| v.strip_prefix(&root).ok()) {
-            package_paths.insert(parent.to_string_lossy().replace('/','.').replace('\\','.'));
+            package_paths.insert(parent.to_string_lossy().replace("/", ".").replace("\\", "."));
         }
     }
     for p in package_paths.iter().take(250) { dep.push_str(p); dep.push('\n'); }
@@ -1293,6 +1293,22 @@ mod tests {
         assert!(b.path().join("statistics_report.txt").is_file());
         assert!(b.path().join("dependency_report.txt").is_file());
         assert_eq!(search_directory_text(b.path(),"Sample").unwrap().len(),1);
+    }
+
+    #[test]
+    fn extracts_archive_entries_with_path_traversal_rejected() {
+        let mut writer=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options=zip::write::SimpleFileOptions::default();
+        writer.start_file("safe/data.txt",options).unwrap();
+        writer.write_all(b"ok").unwrap();
+        writer.start_file("../escape.txt",options).unwrap();
+        writer.write_all(b"no").unwrap();
+        let data=writer.finish().unwrap().into_inner();
+        let out=tempfile::tempdir().unwrap();
+        let count=extract_archive_all(std::io::Cursor::new(data),out.path()).unwrap();
+        assert_eq!(count,1);
+        assert_eq!(fs::read(out.path().join("safe/data.txt")).unwrap(),b"ok");
+        assert!(!out.path().parent().unwrap().join("escape.txt").exists());
     }
 
     #[test]
