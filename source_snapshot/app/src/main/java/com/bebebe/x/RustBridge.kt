@@ -16,4 +16,6 @@ object RustBridge {
     external fun nativeAnalyzeArchive(archivePath: String): String
 
     external fun nativeExtractResources(archivePath: String, outputDirectory: String): String
+
+    external fun nativeCreateResourceZip(sourceDirectory: String, outputZip: String): String
 }
