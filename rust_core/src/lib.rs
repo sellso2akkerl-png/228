@@ -1079,7 +1079,7 @@ pub fn minimal_sentinel_class_bytes()->Vec<u8>{
     out.extend_from_slice(&[7,0,1]);
     let object="java/lang/Object";
     out.push(1);out.extend_from_slice(&(object.len() as u16).to_be_bytes());out.extend_from_slice(object.as_bytes());
-    out.extend_from_slice(&[7,0,3,0,1,0,2,0,4,0,0,0,0,0,0]);
+    out.extend_from_slice(&[7,0,3,0,1,0,2,0,4,0,0,0,0,0,0,0,0]);
     out
 }
 
