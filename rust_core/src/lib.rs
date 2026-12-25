@@ -1276,6 +1276,76 @@ pub fn parse_jar_manifest(text: &str) -> JarManifest {
 }
 
 
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClassArchiveSummary {
+    pub classes_total: usize,
+    pub classes_parsed: usize,
+    pub classes_with_errors: usize,
+    pub methods_declared: usize,
+    pub fields_declared: usize,
+    pub symbolic_method_references: usize,
+    pub class_major_versions: std::collections::BTreeMap<String, usize>,
+    pub class_names_sample: Vec<String>,
+    pub limitations: Vec<String>,
+}
+
+/// Streams CLASS entries and retains only aggregate statistics plus a small name sample.
+/// This avoids holding every parsed class structure in memory on mobile devices.
+pub fn inspect_archive_class_summary<R: Read + Seek>(reader: R) -> Result<ClassArchiveSummary, String> {
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("ZIP open failed: {e}"))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err(format!("Archive has {} entries; limit is {}", archive.len(), MAX_ENTRIES));
+    }
+    let mut summary = ClassArchiveSummary {
+        classes_total: 0,
+        classes_parsed: 0,
+        classes_with_errors: 0,
+        methods_declared: 0,
+        fields_declared: 0,
+        symbolic_method_references: 0,
+        class_major_versions: std::collections::BTreeMap::new(),
+        class_names_sample: Vec::new(),
+        limitations: vec![
+            "Статический анализ метаданных CLASS; байткод не исполняется.".to_owned(),
+            "Символические ссылки не являются доказательством фактического вызова.".to_owned(),
+            "DEX учитывается отдельно и здесь не разбирается.".to_owned(),
+        ],
+    };
+    let mut total_read = 0u64;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| format!("ZIP entry {index}: {e}"))?;
+        if entry.is_dir() || !entry.name().to_ascii_lowercase().ends_with(".class") { continue; }
+        summary.classes_total += 1;
+        if entry.size() > 8 * 1024 * 1024 {
+            summary.classes_with_errors += 1;
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry.take(8 * 1024 * 1024 + 1).read_to_end(&mut bytes)
+            .map_err(|e| format!("CLASS read failed: {e}"))?;
+        total_read = total_read.saturating_add(bytes.len() as u64);
+        if total_read > MAX_TOTAL_UNCOMPRESSED {
+            return Err("CLASS inspection exceeds 512 MiB total read limit".to_owned());
+        }
+        match inspect_class_structure(&bytes) {
+            Ok(structure) => {
+                summary.classes_parsed += 1;
+                summary.methods_declared += structure.methods_count as usize;
+                summary.fields_declared += structure.fields_count as usize;
+                summary.symbolic_method_references += structure.method_references.len();
+                *summary.class_major_versions.entry(structure.major_version.to_string()).or_insert(0) += 1;
+                if summary.class_names_sample.len() < 200 {
+                    summary.class_names_sample.push(structure.class_name);
+                }
+            }
+            Err(_) => summary.classes_with_errors += 1,
+        }
+    }
+    Ok(summary)
+}
+
 // Android JNI smoke-test entry point. Keep the native ABI narrow and stable;
 // archive analysis functions are exposed incrementally after the bridge is verified.
 #[cfg(target_os = "android")]
@@ -1329,47 +1399,13 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeArchive(
         .map(|value| value.to_string_lossy().into_owned())
         .map_err(|error| error.to_string())
         .and_then(|path| {
-            let class_reports = inspect_archive_classes(File::open(&path).map_err(|e| e.to_string())?)?;
-            let classes_total = class_reports.len();
-            let mut parsed = 0usize;
-            let mut errors = 0usize;
-            let mut methods_total = 0usize;
-            let mut fields_total = 0usize;
-            let mut references_total = 0usize;
-            let mut major_versions = std::collections::BTreeMap::<String, usize>::new();
-            let mut class_names = Vec::new();
-            for entry in &class_reports {
-                if let Some(structure) = &entry.structure {
-                    parsed += 1;
-                    methods_total += structure.methods_count as usize;
-                    fields_total += structure.fields_count as usize;
-                    references_total += structure.method_references.len();
-                    *major_versions.entry(structure.major_version.to_string()).or_insert(0) += 1;
-                    if class_names.len() < 200 {
-                        class_names.push(structure.class_name.clone());
-                    }
-                } else {
-                    errors += 1;
-                }
-            }
+            let class_summary = inspect_archive_class_summary(File::open(&path).map_err(|e| e.to_string())?)?;
             let protection = scan_archive_protection(File::open(&path).map_err(|e| e.to_string())?)?;
-            let report = serde_json::json!({
-                "classes_total": classes_total,
-                "classes_parsed": parsed,
-                "classes_with_errors": errors,
-                "methods_declared": methods_total,
-                "fields_declared": fields_total,
-                "symbolic_method_references": references_total,
-                "class_major_versions": major_versions,
-                "class_names_sample": class_names,
-                "protection_scan": protection,
-                "limitations": [
-                    "Статический анализ метаданных CLASS; байткод не исполняется.",
-                    "Символические ссылки не являются доказательством фактического вызова.",
-                    "Индикаторы защиты эвристические и не доказывают наличие или отсутствие защиты.",
-                    "DEX учитывается отдельно и здесь не разбирается."
-                ]
-            });
+            let mut report = serde_json::to_value(class_summary).map_err(|e| e.to_string())?;
+            if let Some(object) = report.as_object_mut() {
+                object.insert("protection_scan".to_owned(), serde_json::to_value(protection).map_err(|e| e.to_string())?);
+                object.insert("protection_scan_limitation".to_owned(), serde_json::json!("Индикаторы эвристические и не доказывают наличие или отсутствие защиты."));
+            }
             serde_json::to_string(&report).map_err(|e| e.to_string())
         });
     let output = result.unwrap_or_else(|error| serde_json::json!({"error": error}).to_string());
