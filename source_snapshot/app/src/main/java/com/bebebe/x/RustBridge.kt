@@ -15,7 +15,9 @@ object RustBridge {
 
     external fun nativeInspectArchive(archivePath: String): String
 
-    external fun nativeInspectDll(dllPath: String): String
+    external fun nativeInspectDll(dllPath: String)
+
+    external fun nativeSummarizeDllReport(rawJson: String, fileName: String): String: String
 
     external fun nativeAnalyzeArchive(archivePath: String): String
 
