@@ -1096,6 +1096,35 @@ pub fn create_directory_zip(source_dir: &Path, output_file: &Path) -> Result<(us
 }
 
 
+
+pub fn create_class_index_jar(source_dir:&Path,output_file:&Path)->Result<(usize,u64),String>{
+    let root=source_dir.canonicalize().map_err(|e|e.to_string())?;
+    if !root.is_dir(){return Err("CLASS index source is not a directory".to_owned());}
+    let parent=output_file.parent().unwrap_or_else(||Path::new(".")).canonicalize().map_err(|e|e.to_string())?;
+    if parent.starts_with(&root){return Err("CLASS index output must be outside source directory".to_owned());}
+    let file=OpenOptions::new().write(true).create_new(true).open(output_file).map_err(|e|format!("Create CLASS index failed: {e}"))?;
+    let mut writer=zip::ZipWriter::new(file);
+    let mut count=0usize;let mut total=0u64;
+    let result=(||->Result<(),String>{
+        for path in collect_all_files(&root,MAX_ENTRIES+1)?{
+            if !path.extension().and_then(|v|v.to_str()).map(|v|v.eq_ignore_ascii_case("class")).unwrap_or(false){continue;}
+            let canonical=path.canonicalize().map_err(|e|e.to_string())?;
+            if !canonical.starts_with(&root){continue;}
+            let name=canonical.strip_prefix(&root).map_err(|e|e.to_string())?.to_string_lossy().replace('\\',"/");
+            if !is_safe_archive_path(&name){continue;}
+            count+=1;if count>MAX_ENTRIES{return Err("CLASS index exceeds 20,000 entries".to_owned());}
+            let mut input=File::open(&canonical).map_err(|e|e.to_string())?;
+            writer.start_file(name.clone(),zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)).map_err(|e|format!("CLASS index entry {name}: {e}"))?;
+            let mut buffer=[0u8;32768];
+            loop{let n=input.read(&mut buffer).map_err(|e|e.to_string())?;if n==0{break;}total=total.saturating_add(n as u64);if total>MAX_TOTAL_UNCOMPRESSED{return Err("CLASS index exceeds 512 MiB".to_owned());}writer.write_all(&buffer[..n]).map_err(|e|e.to_string())?;}
+        }
+        Ok(())
+    })();
+    if let Err(e)=result{drop(writer);let _=fs::remove_file(output_file);return Err(e);}
+    writer.finish().map_err(|e|e.to_string())?;
+    Ok((count,total))
+}
+
 pub fn minimal_sentinel_class_bytes()->Vec<u8>{
     let mut out=vec![0xCA,0xFE,0xBA,0xBE,0,0,0,52,0,5];
     let name="bebebe/internal/MissingClassSentinel";
@@ -2628,6 +2657,20 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeClassName(
     let result=env.convert_byte_array(input).map_err(|e|e.to_string())
         .and_then(|bytes|inspect_class_structure(&bytes).map(|v|v.class_name));
     let out=result.unwrap_or_else(|e|format!("ERROR:{e}"));
+    match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCreateClassIndexJar(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    source: jni::objects::JString, output: jni::objects::JString
+) -> jni::sys::jstring {
+    let a=env.get_string(&source).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let b=env.get_string(&output).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let result=a.and_then(|a|b.and_then(|b|create_class_index_jar(Path::new(&a),Path::new(&b))))
+        .map(|(files,bytes)|serde_json::json!({"files":files,"bytes":bytes}).to_string());
+    let out=result.unwrap_or_else(|e|serde_json::json!({"error":e}).to_string());
     match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
 }
 
