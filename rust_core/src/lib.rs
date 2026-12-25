@@ -1699,6 +1699,28 @@ mod tests {
     }
 
     #[test]
+    fn writes_combined_protection_report_in_rust(){
+        let root=tempfile::tempdir().unwrap();
+        let report=ProtectionScanReport{
+            classes_scanned:3,classes_with_parse_errors:1,
+            indicators:vec![ProtectionIndicator{category:"reflection_dynamic_calls".to_owned(),matching_classes:2,matched_strings:vec!["java/lang/reflect".to_owned()]}],
+            limitations:vec!["heuristic only".to_owned()],
+        };
+        let mut families=BTreeMap::new();families.insert("network".to_owned(),4);
+        let graph=ClassGraphSummary{
+            classes_parsed:3,classes_with_errors:1,methods:12,invocation_sites:8,
+            internal_method_links:3,unresolved_method_links:5,entry_point_candidates:1,
+            method_index_truncated:false,api_families:families,
+        };
+        write_combined_protection_report(root.path(),&report,&graph).unwrap();
+        let output=fs::read_to_string(root.path().join("protection_analysis_report.txt")).unwrap();
+        assert!(output.contains("CLASS разобрано: 3"));
+        assert!(output.contains("reflection_dynamic_calls: 2 классов"));
+        assert!(output.contains("network: 4"));
+        assert!(output.contains("heuristic only"));
+    }
+
+    #[test]
     fn creates_valid_minimal_vineflower_sentinel_class() {
         let bytes=minimal_sentinel_class_bytes();
         let parsed=inspect_class_structure(&bytes).unwrap();
