@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use aho_corasick::AhoCorasick;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
@@ -840,6 +841,16 @@ pub fn analyze_module_inventory(root: &Path) -> Result<ModuleInventorySummary, S
     ];
     let mut heuristic_categories: BTreeMap<String, Vec<String>> = category_rules.iter()
         .map(|(name, _)| ((*name).to_owned(), Vec::new())).collect();
+    let mut path_patterns=Vec::new();let mut path_indexes=Vec::new();
+    let mut text_patterns=Vec::new();let mut text_indexes=Vec::new();
+    for (index,entry) in evidence.iter().enumerate(){
+        let compact:String=entry.item.name.to_lowercase().chars().filter(|c|c.is_ascii_alphanumeric()).collect();
+        if compact.len()>=5{path_patterns.push(compact);path_indexes.push(index);}
+        let name=entry.item.name.to_lowercase();
+        if name.len()>=4{text_patterns.push(name);text_indexes.push(index);}
+    }
+    let path_matcher=if path_patterns.is_empty(){None}else{Some(AhoCorasick::new(&path_patterns).map_err(|e|e.to_string())?)};
+    let text_matcher=if text_patterns.is_empty(){None}else{Some(AhoCorasick::new(&text_patterns).map_err(|e|e.to_string())?)};
     let mut java_scanned=0usize; let mut java_oversized=0usize; let mut java_errors=0usize;
     let mut java_bytes=0u64;
     for file in java_files {
@@ -863,13 +874,21 @@ pub fn analyze_module_inventory(root: &Path) -> Result<ModuleInventorySummary, S
                 if bucket.len() < 250 && !bucket.contains(&line) { bucket.push(line); }
             }
         }
-        for entry in &mut evidence {
-            let name=entry.item.name.to_lowercase();
-            let compact:String=name.chars().filter(|c|c.is_ascii_alphanumeric()).collect();
-            if compact.len()>=5 && compact_path.contains(&compact) {
-                if entry.path_matches.len()<5 && !entry.path_matches.contains(&relative) { entry.path_matches.push(relative.clone()); }
-            } else if name.len()>=4 && text.contains(&name) {
-                if entry.text_matches.len()<5 && !entry.text_matches.contains(&relative) { entry.text_matches.push(relative.clone()); }
+        let mut path_hit=vec![false;evidence.len()];
+        if let Some(matcher)=&path_matcher{
+            for found in matcher.find_overlapping_iter(&compact_path){
+                let index=path_indexes[found.pattern().as_usize()];
+                path_hit[index]=true;
+                let matches=&mut evidence[index].path_matches;
+                if matches.len()<5&&!matches.contains(&relative){matches.push(relative.clone());}
+            }
+        }
+        if let Some(matcher)=&text_matcher{
+            for found in matcher.find_overlapping_iter(&text){
+                let index=text_indexes[found.pattern().as_usize()];
+                if path_hit[index]{continue;}
+                let matches=&mut evidence[index].text_matches;
+                if matches.len()<5&&!matches.contains(&relative){matches.push(relative.clone());}
             }
         }
     }
