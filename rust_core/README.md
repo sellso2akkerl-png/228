@@ -11,6 +11,7 @@ the Rust core is validated.
 - Allowlist for non-executable resource candidates.
 - JVM CLASS header/version parser and bounded constant-pool string extraction.
 - PE/COFF header and section inspection for Windows DLL files, including architecture, subsystem, DLL flag, and CLR runtime-directory presence.
+- PE import-library/function and named-export inventory, with bounded directory traversal.
 - DLL discovery and PE-header inspection inside ZIP/JAR archives.
 - ZIP/JAR inventory counts for embedded DLL files.
 - JSON-serializable inspection report structures.
@@ -20,8 +21,8 @@ the Rust core is validated.
 ## Safety and scope
 
 The core does not execute archive contents, patch bytecode, remove protections,
-or bypass licensing. DEX/native code analysis and full bytecode analysis are
-not implemented yet. CFR, Vineflower, and Procyon remain the selected
+or bypass licensing. Native machine-code analysis and full JVM bytecode semantics are
+not implemented yet. DEX is outside the current product scope. CFR, Vineflower, and Procyon remain the selected
 decompilers and will be integrated through the Android host bridge in a later
 migration step.
 
