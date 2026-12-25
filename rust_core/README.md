@@ -11,6 +11,8 @@ the Rust core is validated.
 - Allowlist for non-executable resource candidates.
 - JVM CLASS header/version parser.
 - JSON-serializable inspection report structures.
+- Static JVM CLASS constant-pool indicator scan for reflection, dynamic loading, debugger/runtime checks, integrity/digest, crypto, native linkage, and network API strings.
+- Plain-text protection indicator report with explicit heuristic limitations.
 
 ## Safety and scope
 
