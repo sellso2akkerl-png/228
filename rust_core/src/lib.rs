@@ -358,3 +358,118 @@ mod tests {
         assert_eq!(header.constant_pool_count, 12);
     }
 }
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProtectionIndicator {
+    pub category: String,
+    pub matching_classes: usize,
+    pub matched_strings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProtectionScanReport {
+    pub classes_scanned: usize,
+    pub classes_with_parse_errors: usize,
+    pub indicators: Vec<ProtectionIndicator>,
+    pub limitations: Vec<String>,
+}
+
+const INDICATOR_RULES: &[(&str, &[&str])] = &[
+    ("reflection_dynamic_calls", &["java/lang/reflect", "java/lang/invoke/methodhandles", "class.forname", "getdeclaredmethod"]),
+    ("dynamic_code_loading", &["dalvik/system/dexclassloader", "java/net/urlclassloader", "defineclass", "loadclass"]),
+    ("debugger_runtime_checks", &["android/os/debug", "isdebuggerconnected", "java/lang/management/managementfactory"]),
+    ("integrity_digest", &["java/security/messagedigest", "checksums", "signature"]),
+    ("crypto_transforms", &["javax/crypto/cipher", "javax/crypto/mac", "secretkeyfactory"]),
+    ("native_linkage", &["native", "system.loadlibrary", "runtime.load"]),
+    ("network_apis", &["java/net/socket", "java/net/http", "okhttp", "java/net/URLConnection"]),
+];
+
+/// Scans JVM CLASS constant-pool strings from a ZIP/JAR. Results are heuristic
+/// indicators only: they do not prove a feature is active or absent.
+pub fn scan_archive_protection<R: Read + Seek>(reader: R) -> Result<ProtectionScanReport, String> {
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("ZIP open failed: {e}"))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err(format!("Archive has {} entries; limit is {}", archive.len(), MAX_ENTRIES));
+    }
+
+    let mut report = ProtectionScanReport {
+        classes_scanned: 0,
+        classes_with_parse_errors: 0,
+        indicators: INDICATOR_RULES.iter().map(|(category, _)| ProtectionIndicator {
+            category: (*category).to_owned(),
+            matching_classes: 0,
+            matched_strings: Vec::new(),
+        }).collect(),
+        limitations: vec![
+            "Constant-pool text matching is heuristic, not proof of runtime behavior.".to_owned(),
+            "DEX bytecode, native machine code, runtime state, and remote components are not analyzed.".to_owned(),
+            "No matching string does not prove that a capability or protection is absent.".to_owned(),
+        ],
+    };
+
+    let mut total_read = 0u64;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| format!("ZIP entry {index}: {e}"))?;
+        if entry.is_dir() || !entry.name().to_ascii_lowercase().ends_with(".class") {
+            continue;
+        }
+        let declared = entry.size();
+        if declared > 32 * 1024 * 1024 {
+            report.classes_with_parse_errors += 1;
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(declared.min(4 * 1024 * 1024) as usize);
+        entry.take(32 * 1024 * 1024 + 1).read_to_end(&mut bytes)
+            .map_err(|e| format!("CLASS read failed: {e}"))?;
+        total_read = total_read.saturating_add(bytes.len() as u64);
+        if total_read > MAX_TOTAL_UNCOMPRESSED {
+            return Err("CLASS scan exceeds 512 MiB read limit".to_owned());
+        }
+        let class_name = entry.name().to_owned();
+        let parsed = match inspect_class_strings(&bytes, &class_name) {
+            Ok(value) => value,
+            Err(_) => {
+                report.classes_with_parse_errors += 1;
+                continue;
+            }
+        };
+        report.classes_scanned += 1;
+        let joined = parsed.utf8_constants.join("\\n").to_ascii_lowercase();
+        for (indicator, (_, needles)) in report.indicators.iter_mut().zip(INDICATOR_RULES.iter()) {
+            let mut found = false;
+            for needle in *needles {
+                if joined.contains(&needle.to_ascii_lowercase()) {
+                    found = true;
+                    if indicator.matched_strings.len() < 12 && !indicator.matched_strings.iter().any(|s| s == needle) {
+                        indicator.matched_strings.push((*needle).to_owned());
+                    }
+                }
+            }
+            if found { indicator.matching_classes += 1; }
+        }
+    }
+    Ok(report)
+}
+
+pub fn write_protection_report(report: &ProtectionScanReport, mut output: impl Write) -> Result<(), String> {
+    writeln!(output, "BEBEBE X · Rust protection indicators").map_err(|e| e.to_string())?;
+    writeln!(output, "CLASS files parsed: {}", report.classes_scanned).map_err(|e| e.to_string())?;
+    writeln!(output, "CLASS parse errors: {}", report.classes_with_parse_errors).map_err(|e| e.to_string())?;
+    for indicator in &report.indicators {
+        writeln!(output, "\\n[{}] matching classes: {}", indicator.category, indicator.matching_classes)
+            .map_err(|e| e.to_string())?;
+        if indicator.matched_strings.is_empty() {
+            writeln!(output, "  no constant-pool text indicators found").map_err(|e| e.to_string())?;
+        } else {
+            for value in &indicator.matched_strings {
+                writeln!(output, "  - {}", value).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    writeln!(output, "\\nLimitations:").map_err(|e| e.to_string())?;
+    for note in &report.limitations {
+        writeln!(output, "- {}", note).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
