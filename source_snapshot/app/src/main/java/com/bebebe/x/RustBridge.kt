@@ -20,4 +20,6 @@ object RustBridge {
     external fun nativeCreateResourceZip(sourceDirectory: String, outputZip: String): String
 
     external fun nativeAnalyzeModuleInventory(resultDirectory: String): String
+
+    external fun nativeAnalyzeProtectionDirectory(resultDirectory: String): String
 }
