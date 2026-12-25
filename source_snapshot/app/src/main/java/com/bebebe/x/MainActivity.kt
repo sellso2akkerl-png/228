@@ -1329,10 +1329,11 @@ class MainActivity : Activity() {
         Thread {
             try {
                 setStatus("Rust: расширенная статистика и зависимости…")
-                val result = JSONObject(RustBridge.nativeAnalyzeDirectory(root.absolutePath))
-                if (result.has("error")) error(result.optString("error"))
-                val report = result.optString("report", "Отчёт не получен")
-                val summary = report + "\n\nЗависимости: dependency_report.txt"
+                val rawResult = RustBridge.nativeAnalyzeDirectory(root.absolutePath)
+                val summary = RustBridge.nativeSummarizeDirectoryAnalysis(rawResult)
+                if (summary.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
+                    error(summary.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
+                }
                 setStatus("Статистика и зависимости рассчитаны Rust-ядром")
                 showResult(summary)
                 runOnUiThread { exportButton.isEnabled = true }
