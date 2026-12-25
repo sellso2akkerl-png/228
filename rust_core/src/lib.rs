@@ -1654,9 +1654,10 @@ mod tests {
         bytes[0x318..0x31c].copy_from_slice(&0x30u32.to_le_bytes());
         bytes[0x31c..0x320].copy_from_slice(&4u32.to_le_bytes());
         bytes[0x320..0x324].copy_from_slice(b"#~\0\0");
-        let (version, streams) = inspect_dotnet_metadata(&bytes, &[section], Some(0x1000));
+        let (version, streams, module_name) = inspect_dotnet_metadata(&bytes, &[section], Some(0x1000));
         assert_eq!(version.as_deref(), Some("v4"));
         assert_eq!(streams, vec!["#~".to_owned()]);
+        assert_eq!(module_name, None);
     }
 
     #[test]
@@ -2320,6 +2321,7 @@ pub struct PeReport {
     pub clr_runtime_present: bool,
     pub dotnet_metadata_version: Option<String>,
     pub dotnet_metadata_streams: Vec<String>,
+    pub dotnet_module_name: Option<String>,
     pub imports: Vec<PeImport>,
     pub exports: Vec<String>,
     pub sections: Vec<PeSection>,
@@ -2366,26 +2368,27 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, String> {
 
 
 /// Reads the CLR metadata root and stream directory without interpreting or executing IL.
-fn inspect_dotnet_metadata(bytes: &[u8], sections: &[PeSection], clr_rva: Option<u32>) -> (Option<String>, Vec<String>) {
-    let Some(clr_rva) = clr_rva else { return (None, Vec::new()); };
-    let Some(clr_offset) = pe_rva_to_offset(clr_rva, sections, bytes.len()) else { return (None, Vec::new()); };
-    let Some(metadata_rva) = read_u32_le(bytes, clr_offset + 8).ok() else { return (None, Vec::new()); };
-    let Some(metadata_size) = read_u32_le(bytes, clr_offset + 12).ok() else { return (None, Vec::new()); };
-    if metadata_rva == 0 || metadata_size < 20 { return (None, Vec::new()); }
-    let Some(root) = pe_rva_to_offset(metadata_rva, sections, bytes.len()) else { return (None, Vec::new()); };
-    let Some(end) = root.checked_add((metadata_size as usize).min(16 * 1024 * 1024)) else { return (None, Vec::new()); };
-    if end > bytes.len() || bytes.get(root..root.saturating_add(4)) != Some(b"BSJB") { return (None, Vec::new()); }
-    let Some(version_len) = read_u32_le(bytes, root + 12).ok().map(|v| v as usize) else { return (None, Vec::new()); };
-    if version_len == 0 || version_len > 1024 { return (None, Vec::new()); }
-    let Some(version_start) = root.checked_add(16) else { return (None, Vec::new()); };
-    let Some(version_end) = version_start.checked_add(version_len) else { return (None, Vec::new()); };
-    if version_end > end { return (None, Vec::new()); }
-    let version = String::from_utf8_lossy(&bytes[version_start..version_end])
-        .trim_matches(char::from(0)).trim().to_owned();
-    let aligned = match version_end.checked_add(3) { Some(v) => v & !3, None => return (None, Vec::new()) };
-    let stream_count = match read_u16_le(bytes, aligned + 2) { Ok(v) => v.min(32), Err(_) => return (None, Vec::new()) };
-    let mut cursor = match aligned.checked_add(4) { Some(v) => v, None => return (None, Vec::new()) };
+fn inspect_dotnet_metadata(bytes: &[u8], sections: &[PeSection], clr_rva: Option<u32>) -> (Option<String>, Vec<String>, Option<String>) {
+    let empty = (None, Vec::new(), None);
+    let Some(clr_rva) = clr_rva else { return empty; };
+    let Some(clr_offset) = pe_rva_to_offset(clr_rva, sections, bytes.len()) else { return empty; };
+    let Some(metadata_rva) = read_u32_le(bytes, clr_offset + 8).ok() else { return empty; };
+    let Some(metadata_size) = read_u32_le(bytes, clr_offset + 12).ok() else { return empty; };
+    if metadata_rva == 0 || metadata_size < 20 { return empty; }
+    let Some(root) = pe_rva_to_offset(metadata_rva, sections, bytes.len()) else { return empty; };
+    let Some(end) = root.checked_add((metadata_size as usize).min(16 * 1024 * 1024)) else { return empty; };
+    if end > bytes.len() || bytes.get(root..root.saturating_add(4)) != Some(b"BSJB") { return empty; }
+    let Some(version_len) = read_u32_le(bytes, root + 12).ok().map(|v| v as usize) else { return empty; };
+    if version_len == 0 || version_len > 1024 { return empty; }
+    let Some(version_start) = root.checked_add(16) else { return empty; };
+    let Some(version_end) = version_start.checked_add(version_len) else { return empty; };
+    if version_end > end { return empty; }
+    let version = String::from_utf8_lossy(&bytes[version_start..version_end]).trim_matches(char::from(0)).trim().to_owned();
+    let aligned = match version_end.checked_add(3) { Some(v) => v & !3, None => return empty };
+    let stream_count = match read_u16_le(bytes, aligned + 2) { Ok(v) => v.min(32), Err(_) => return empty };
+    let mut cursor = match aligned.checked_add(4) { Some(v) => v, None => return empty };
     let mut streams = Vec::new();
+    let mut stream_ranges = BTreeMap::<String, (usize, usize)>::new();
     for _ in 0..stream_count {
         if cursor.checked_add(8).map_or(true, |v| v > end) { break; }
         let offset = match read_u32_le(bytes, cursor) { Ok(v) => v as usize, Err(_) => break };
@@ -2398,10 +2401,43 @@ fn inspect_dotnet_metadata(bytes: &[u8], sections: &[PeSection], clr_rva: Option
         cursor = match cursor.checked_add(padded) { Some(v) => v, None => break };
         if offset <= metadata_size as usize && size <= (metadata_size as usize).saturating_sub(offset)
             && !name.is_empty() && name.chars().all(|c| c.is_ascii_graphic()) {
-            streams.push(name);
+            streams.push(name.clone());
+            stream_ranges.insert(name, (root.saturating_add(offset), size));
         }
     }
-    (if version.is_empty() { None } else { Some(version) }, streams)
+    let mut module_name = None;
+    let tables = stream_ranges.get("#~").or_else(|| stream_ranges.get("#-")).copied();
+    if let (Some((tables_start, tables_size)), Some((strings_start, strings_size))) = (tables, stream_ranges.get("#Strings").copied()) {
+        if tables_size >= 24 && tables_start.checked_add(tables_size).map_or(false, |v| v <= end)
+            && strings_start.checked_add(strings_size).map_or(false, |v| v <= end) {
+            let heap_sizes = bytes[tables_start + 6];
+            let valid = u64::from_le_bytes(bytes[tables_start + 8..tables_start + 16].try_into().unwrap());
+            let mut rows_cursor = tables_start + 24;
+            let mut module_rows = 0u32;
+            let mut rows_ok = true;
+            for table_id in 0..64 {
+                if valid & (1u64 << table_id) != 0 {
+                    let count = match read_u32_le(bytes, rows_cursor) { Ok(v) => v, Err(_) => { rows_ok = false; break; } };
+                    if table_id == 0 { module_rows = count; }
+                    rows_cursor += 4;
+                }
+            }
+            if rows_ok && module_rows > 0 && rows_cursor.checked_add(2).map_or(false, |v| v <= tables_start + tables_size) {
+                let string_width = if heap_sizes & 1 != 0 { 4 } else { 2 };
+                let name_index = if string_width == 4 {
+                    read_u32_le(bytes, rows_cursor + 2).ok().map(|v| v as usize)
+                } else {
+                    read_u16_le(bytes, rows_cursor + 2).ok().map(|v| v as usize)
+                };
+                if let Some(index) = name_index.filter(|v| *v > 0 && *v < strings_size) {
+                    if let Some(name) = read_c_string(bytes, strings_start + index, 260) {
+                        if !name.is_empty() && name.chars().all(|c| !c.is_control()) { module_name = Some(name); }
+                    }
+                }
+            }
+        }
+    }
+    (if version.is_empty() { None } else { Some(version) }, streams, module_name)
 }
 
 /// Parses PE/COFF headers and section metadata. It does not execute or modify the DLL.
@@ -2531,13 +2567,13 @@ pub fn parse_pe_headers(bytes: &[u8]) -> Result<PeReport, String> {
     }
 
     let clr_directory_rva = data_directory(14).filter(|(rva, size)| *rva != 0 && *size >= 16).map(|(rva, _)| rva);
-    let (dotnet_metadata_version, dotnet_metadata_streams) =
+    let (dotnet_metadata_version, dotnet_metadata_streams, dotnet_module_name) =
         inspect_dotnet_metadata(bytes, &sections, clr_directory_rva);
 
     Ok(PeReport {
         machine, machine_name, is_64_bit, section_count, timestamp, characteristics,
         is_dll: characteristics & 0x2000 != 0, subsystem, clr_runtime_present,
-        dotnet_metadata_version, dotnet_metadata_streams,
+        dotnet_metadata_version, dotnet_metadata_streams, dotnet_module_name,
         imports, exports, sections, warnings,
     })
 }
