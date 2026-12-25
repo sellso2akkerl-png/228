@@ -168,3 +168,20 @@ best Java sources, JAR dependencies, allowlisted directory trees used as
 assets/payload, and writes the Gradle files, manifest, workflow and recovery
 report. Copying is limited to 20,000 files and 512 MiB. The result remains a
 reconstruction scaffold, not a byte-for-byte recovery of the original project.
+
+
+## Rust decompiler file operations
+
+CFR and Procyon remain the decompiler engines, but their emitted Java source
+is now routed and written by Rust. Rust derives a safe relative path from the
+package declaration and class name, rejects paths escaping the engine output
+directory, and refuses to follow an existing final-component symlink. Procyon's
+class-index JAR is also built by Rust with CLASS-only entries and bounded input.
+When Procyon cannot decompile a class, Rust performs the bounded fallback copy
+from Vineflower or CFR output. Vineflower's own output saver remains part of
+Vineflower's Java API integration.
+
+The Android/Kotlin layer remains responsible for invoking the three Java
+decompiler libraries, Android document-picker/Storage Access Framework access,
+progress display, and platform lifecycle. These are platform or third-party
+library boundaries rather than archive-analysis logic.
