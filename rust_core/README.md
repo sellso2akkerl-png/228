@@ -14,6 +14,8 @@ the Rust core is validated.
 - PE import-library/function and named-export inventory, with bounded directory traversal.
 - DLL discovery and PE-header inspection inside ZIP/JAR archives.
 - ZIP/JAR inventory counts for embedded DLL files.
+- JAR manifest main-attribute parser, including folded continuation lines.
+- Detection of nested ZIP/JAR files in archive inventories.
 - JSON-serializable inspection report structures.
 - Static JVM CLASS constant-pool indicator scan for reflection, dynamic loading, debugger/runtime checks, integrity/digest, crypto, native linkage, and network API strings.
 - Plain-text protection indicator report with explicit heuristic limitations.
