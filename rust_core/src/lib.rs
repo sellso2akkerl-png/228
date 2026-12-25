@@ -616,7 +616,7 @@ mod tests {
         b.extend_from_slice(&[1,0,1,b'I']);
         b.extend_from_slice(&[0,0x21,0,2,0,4,0,0,0,1]);
         b.extend_from_slice(&[0,1,0,8,0,9,0,0]);
-        b.extend_from_slice(&[0,1,0,5,0,6,0,1,0,7,0,0,0,1,0xB1,0,0]);
+        b.extend_from_slice(&[0,1,0,1,0,5,0,6,0,1,0,7,0,0,0,1,0xB1,0,0]);
         let report = inspect_class_structure(&b).unwrap();
         assert_eq!(report.fields.len(), 1);
         assert_eq!(report.fields[0].name, "value");
