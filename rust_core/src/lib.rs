@@ -894,7 +894,7 @@ pub struct JarManifest {
 /// Parses the main section of a JAR manifest, including continuation lines.
 /// Attribute names are normalized to lowercase; values are kept as text.
 pub fn parse_jar_manifest(text: &str) -> JarManifest {
-    let mut attributes = std::collections::BTreeMap::new();
+    let mut attributes: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     let mut previous_key: Option<String> = None;
     for raw_line in text.lines() {
         let line = raw_line.trim_end_matches('\r');
