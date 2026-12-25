@@ -1388,6 +1388,14 @@ mod tests {
 
 
     #[test]
+    fn creates_valid_minimal_vineflower_sentinel_class() {
+        let bytes=minimal_sentinel_class_bytes();
+        let parsed=inspect_class_structure(&bytes).unwrap();
+        assert_eq!(parsed.class_name,"bebebe/internal/MissingClassSentinel");
+        assert_eq!(parsed.super_name.as_deref(),Some("java/lang/Object"));
+    }
+
+    #[test]
     fn decodes_method_invocations_from_bytecode() {
         let pool=vec![
             CpItem::Empty,
