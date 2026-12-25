@@ -414,6 +414,7 @@ pub fn scan_archive_protection<R: Read + Seek>(reader: R) -> Result<ProtectionSc
         if entry.is_dir() || !entry.name().to_ascii_lowercase().ends_with(".class") {
             continue;
         }
+        let class_name = entry.name().to_owned();
         let declared = entry.size();
         if declared > 32 * 1024 * 1024 {
             report.classes_with_parse_errors += 1;
@@ -426,7 +427,6 @@ pub fn scan_archive_protection<R: Read + Seek>(reader: R) -> Result<ProtectionSc
         if total_read > MAX_TOTAL_UNCOMPRESSED {
             return Err("CLASS scan exceeds 512 MiB read limit".to_owned());
         }
-        let class_name = entry.name().to_owned();
         let parsed = match inspect_class_strings(&bytes, &class_name) {
             Ok(value) => value,
             Err(_) => {
