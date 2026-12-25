@@ -1,0 +1,13 @@
+package com.bebebe.x
+
+/**
+ * Minimal JNI bridge to the read-only Rust core.
+ * The native library is packaged by the Android build workflow.
+ */
+object RustBridge {
+    init {
+        System.loadLibrary("bebebe_x_core")
+    }
+
+    external fun nativeVersion(): String
+}
