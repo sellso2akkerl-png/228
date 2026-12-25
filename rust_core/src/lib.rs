@@ -1132,6 +1132,32 @@ pub fn write_decompiler_java(root:&Path,engine:&str,class_name:&str,source:&str)
     Ok(relative.to_string_lossy().replace('\\',"/"))
 }
 
+
+pub fn copy_decompiler_fallback(root:&Path,relative:&str)->Result<String,String>{
+    if !is_safe_archive_path(relative){return Err("Unsafe fallback Java path".to_owned());}
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    let mut source=None;
+    for dir in ["decompiled_vineflower","decompiled"]{
+        let candidate=root.join(dir).join(relative);
+        if candidate.is_file(){
+            let canonical=candidate.canonicalize().map_err(|e|e.to_string())?;
+            if canonical.starts_with(&root.join(dir).canonicalize().map_err(|e|e.to_string())?){
+                source=Some(canonical);break;
+            }
+        }
+    }
+    let source=source.ok_or("No fallback Java source found")?;
+    let base=root.join("decompiled_procyon");fs::create_dir_all(&base).map_err(|e|e.to_string())?;
+    let output=base.join(relative);
+    let parent=output.parent().ok_or("Missing fallback output parent")?;
+    fs::create_dir_all(parent).map_err(|e|e.to_string())?;
+    let canonical_parent=parent.canonicalize().map_err(|e|e.to_string())?;
+    if !canonical_parent.starts_with(base.canonicalize().map_err(|e|e.to_string())?){return Err("Fallback output escapes Procyon directory".to_owned());}
+    if fs::symlink_metadata(&output).map(|m|m.file_type().is_symlink()).unwrap_or(false){return Err("Refusing to overwrite fallback symlink".to_owned());}
+    fs::copy(source,&output).map_err(|e|e.to_string())?;
+    Ok(relative.to_owned())
+}
+
 pub fn create_class_index_jar(source_dir:&Path,output_file:&Path)->Result<(usize,u64),String>{
     let root=source_dir.canonicalize().map_err(|e|e.to_string())?;
     if !root.is_dir(){return Err("CLASS index source is not a directory".to_owned());}
@@ -2715,6 +2741,19 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeClassName(
         .and_then(|bytes|inspect_class_structure(&bytes).map(|v|v.class_name));
     let out=result.unwrap_or_else(|e|format!("ERROR:{e}"));
     match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCopyDecompilerFallback(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    root: jni::objects::JString, relative: jni::objects::JString
+) -> jni::sys::jstring {
+    let a=env.get_string(&root).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let b=env.get_string(&relative).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let result=a.and_then(|a|b.and_then(|b|copy_decompiler_fallback(Path::new(&a),&b)))
+        .unwrap_or_else(|e|format!("ERROR:{e}"));
+    match env.new_string(result){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
 }
 
 #[cfg(target_os = "android")]
