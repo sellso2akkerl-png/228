@@ -1262,52 +1262,54 @@ class MainActivity : Activity() {
     }
 
     private fun showFiles() {
-        val files = allFiles()
-
-        if (files.isEmpty()) {
+        val root = resultDir
+        if (root == null || !root.isDirectory) {
             showResult("Сначала выбери и обработай архив.")
             return
         }
-
-        val text = files.take(300).joinToString("\n") {
-            val root = resultDir!!
-            it.relativeTo(root).path
-        }
-
-        showResult(
-            "Файлов: ${files.size}\n\n$text" +
-            if (files.size > 300) "\n\nПоказаны первые 300 файлов." else ""
-        )
+        Thread {
+            try {
+                val files = filesUnder(root)
+                if (files.isEmpty()) {
+                    showResult("Файлы не найдены.")
+                    return@Thread
+                }
+                val listing = files.take(300).joinToString("\n") { it.relativeTo(root).path }
+                showResult(
+                    "Файлов: ${files.size}\n\n$listing" +
+                        if (files.size > 300) "\n\nПоказаны первые 300 файлов." else ""
+                )
+            } catch (e: Throwable) {
+                showResult("Не удалось получить список файлов из Rust: ${e.message}")
+            }
+        }.start()
     }
 
     private fun showJavaFiles() {
         val root = resultDir
-        if (root == null) {
+        if (root == null || !root.isDirectory) {
             showResult("Сначала обработай архив.")
             return
         }
-
-        val javaFiles = try { filesUnder(root, "java") } catch (e: Throwable) {
-            showResult("Не удалось получить список Java-файлов из Rust: ${e.message}")
-            return
-        }
-
-        if (javaFiles.isEmpty()) {
-            showResult("Java-файлы пока не найдены.")
-            return
-        }
-
-        val names = javaFiles.take(200).map {
-            it.relativeTo(root).path
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Java-файлы: ${javaFiles.size}")
-            .setItems(names.toTypedArray()) { _, which ->
-                showJavaCode(javaFiles[which])
+        Thread {
+            try {
+                val javaFiles = filesUnder(root, "java")
+                if (javaFiles.isEmpty()) {
+                    showResult("Java-файлы пока не найдены.")
+                    return@Thread
+                }
+                val names = javaFiles.take(200).map { it.relativeTo(root).path }
+                runOnUiThread {
+                    AlertDialog.Builder(this)
+                        .setTitle("Java-файлы: ${javaFiles.size}")
+                        .setItems(names.toTypedArray()) { _, which -> showJavaCode(javaFiles[which]) }
+                        .setNegativeButton("Закрыть", null)
+                        .show()
+                }
+            } catch (e: Throwable) {
+                showResult("Не удалось получить список Java-файлов из Rust: ${e.message}")
             }
-            .setNegativeButton("Закрыть", null)
-            .show()
+        }.start()
     }
 
     private fun showJavaCode(file: File) {
@@ -1644,7 +1646,7 @@ class MainActivity : Activity() {
 
     private fun createResourceExport() {
         val root = resourceExportDir
-        if (root == null || !root.isDirectory || filesUnder(root).isEmpty()) {
+        if (root == null || !root.isDirectory) {
             showResult("Сначала выбери JAR/ZIP/APK и извлеки обычные ресурсы.")
             return
         }
@@ -1695,7 +1697,7 @@ class MainActivity : Activity() {
     }
 
     private fun createExport() {
-        if (resultDir == null || allFiles().isEmpty()) {
+        if (resultDir == null || resultDir?.isDirectory != true) {
             showResult("Нет файлов для экспорта.")
             return
         }
