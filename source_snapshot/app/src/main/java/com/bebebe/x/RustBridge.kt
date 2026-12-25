@@ -52,6 +52,7 @@ object RustBridge {
     external fun nativeSummarizeDirectoryComparison(rawJson: String): String
 
     external fun nativeSearchDirectory(resultDirectory: String, query: String): String
+    external fun nativeSummarizeDirectorySearch(rawJson: String, query: String): String
 
     external fun nativeListFiles(resultDirectory: String, extension: String): String
 
