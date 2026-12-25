@@ -1386,6 +1386,26 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeInspectArchive(
 }
 
 
+/// Extracts allowlisted non-executable resources through the Rust core.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeExtractResources(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+    archive_path: jni::objects::JString,
+    output_path: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = (|| -> Result<String, String> {
+        let archive_path = env.get_string(&archive_path).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        let output_path = env.get_string(&output_path).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        let count = extract_resources(File::open(archive_path).map_err(|e| e.to_string())?, Path::new(&output_path))?;
+        serde_json::to_string(&serde_json::json!({ "extracted_files": count }))
+            .map_err(|e| e.to_string())
+    })();
+    let output = result.unwrap_or_else(|error| serde_json::json!({ "error": error }).to_string());
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
 /// Produces a compact Rust-side JVM structure and protection summary for Android.
 /// The report deliberately avoids returning full constant pools or bytecode.
 #[cfg(target_os = "android")]
