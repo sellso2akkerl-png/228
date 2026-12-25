@@ -482,6 +482,23 @@ mod tests {
 
 
 
+
+    #[test]
+    fn parses_class_structure_and_superclass() {
+        let mut b = vec![0xCA,0xFE,0xBA,0xBE,0,0,0,61,0,5];
+        b.extend_from_slice(&[1,0,4,b'T',b'e',b's',b't']);
+        b.extend_from_slice(&[7,0,1]);
+        b.extend_from_slice(&[1,0,16]);
+        b.extend_from_slice(b"java/lang/Object");
+        b.extend_from_slice(&[7,0,3]);
+        b.extend_from_slice(&[0,0x21,0,2,0,4,0,0,0,0,0,0]);
+        let report = inspect_class_structure(&b).unwrap();
+        assert_eq!(report.class_name, "Test");
+        assert_eq!(report.super_name.as_deref(), Some("java/lang/Object"));
+        assert_eq!(report.methods_count, 0);
+        assert!(report.method_references.is_empty());
+    }
+
     #[test]
     fn parses_jar_manifest_attributes_and_continuations() {
         let manifest = parse_jar_manifest("Manifest-Version: 1.0\\r\\nMain-Class: example.Main\\r\\nLong-Value: first\\r\\n second\\r\\n\\r\\nName: ignored\\r\\n");
