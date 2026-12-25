@@ -32,6 +32,8 @@ object RustBridge {
 
     external fun nativeListFiles(resultDirectory: String, extension: String): String
 
+    external fun nativeCompareDecompilerOutputs(resultDirectory: String): String
+
     external fun nativeCreateDirectoryZip(sourceDirectory: String, outputZip: String): String
 
     external fun nativeCreateRecoveredProject(resultDirectory: String): String
