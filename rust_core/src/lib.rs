@@ -678,6 +678,29 @@ mod tests {
     }
 
     #[test]
+    fn extracts_only_safe_allowlisted_resources_from_zip() {
+        use std::io::Cursor;
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("assets/icon.png", options).unwrap();
+            writer.write_all(b"image-data").unwrap();
+            writer.start_file("classes.dex", options).unwrap();
+            writer.write_all(b"dex-data").unwrap();
+            writer.start_file("../escape.png", options).unwrap();
+            writer.write_all(b"outside").unwrap();
+            writer.finish().unwrap();
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let count = extract_resources(Cursor::new(cursor.into_inner()), temp.path()).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(fs::read(temp.path().join("assets/icon.png")).unwrap(), b"image-data");
+        assert!(!temp.path().join("classes.dex").exists());
+        assert!(!temp.path().parent().unwrap().join("escape.png").exists());
+    }
+
+    #[test]
     fn executable_extensions_are_not_resource_exports() {
         assert!(!is_allowed_resource("classes.dex"));
         assert!(!is_allowed_resource("payload.class"));
