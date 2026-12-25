@@ -3794,6 +3794,42 @@ mod resource_extraction_result_validation_tests {
     }
 }
 
+/// Validates and formats the decompiler-output comparison statistics.
+pub fn summarize_decompiler_comparison(raw_json: &str) -> Result<(usize, usize), String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid decompiler comparison result: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|value| value.as_str()) {
+        return Err(error.to_owned());
+    }
+    let count = |key: &str| -> Result<usize, String> {
+        let value = report.get(key).and_then(|value| value.as_u64())
+            .ok_or_else(|| format!("Missing or invalid decompiler comparison field: {key}"))?;
+        usize::try_from(value).map_err(|_| format!("Decompiler comparison field out of range: {key}"))
+    };
+    Ok((count("best_count")?, count("comparison_rows")?))
+}
+
+#[cfg(test)]
+mod decompiler_comparison_summary_tests {
+    use super::summarize_decompiler_comparison;
+
+    #[test]
+    fn extracts_comparison_counts() {
+        assert_eq!(
+            summarize_decompiler_comparison(r#"{"best_count":7,"comparison_rows":9,"cfr_java_count":8}"#).unwrap(),
+            (7, 9)
+        );
+    }
+
+    #[test]
+    fn rejects_errors_and_invalid_counts() {
+        assert!(summarize_decompiler_comparison(r#"{"error":"compare failed"}"#).is_err());
+        assert!(summarize_decompiler_comparison(r#"{"best_count":7}"#).is_err());
+        assert!(summarize_decompiler_comparison(r#"{"best_count":-1,"comparison_rows":9}"#).is_err());
+        assert!(summarize_decompiler_comparison("invalid").is_err());
+    }
+}
+
 /// Validates and extracts the human-readable directory comparison report.
 pub fn summarize_directory_comparison(raw_json: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
@@ -4064,6 +4100,20 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateResourceExtrac
         .map_err(|error| error.to_string()).and_then(|raw| validate_resource_extraction_result(&raw));
     let output = result.map(|count| count.to_string())
         .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDecompilerComparison(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string()).and_then(|raw| summarize_decompiler_comparison(&raw));
+    let output = match result {
+        Ok((best, rows)) => format!("{best},{rows}"),
+        Err(error) => format!("[BEBEBE_RUST_SUMMARY_ERROR] {error}"),
+    };
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
 
