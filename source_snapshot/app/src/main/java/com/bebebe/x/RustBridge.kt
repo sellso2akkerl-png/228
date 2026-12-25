@@ -60,6 +60,7 @@ object RustBridge {
     external fun nativeCreateDirectoryZip(sourceDirectory: String, outputZip: String): String
 
     external fun nativeCreateClassIndexJar(sourceDirectory: String, outputJar: String): String
+    external fun nativeValidateClassIndexResult(rawJson: String): String
 
     external fun nativeWriteDecompilerJava(resultDirectory: String, engine: String, className: String, source: String): String
 
