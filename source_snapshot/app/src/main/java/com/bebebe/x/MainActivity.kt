@@ -1488,29 +1488,9 @@ class MainActivity : Activity() {
             try {
                 setStatus("Статическая инвентаризация модулей через Rust…")
                 val nativeResult = RustBridge.nativeAnalyzeModuleInventory(root.absolutePath)
-                val result = JSONObject(nativeResult)
-                if (result.has("error")) {
-                    error(result.optString("error", "Ошибка Rust-инвентаризации"))
-                }
-
-                val total = result.optInt("catalog_items", 0)
-                val pathMatches = result.optInt("matched_by_path", 0)
-                val textMatches = result.optInt("matched_by_text_only", 0)
-                val noEvidence = result.optInt("no_evidence", 0)
-                val jsonScanned = result.optInt("json_scanned", 0)
-                val javaScanned = result.optInt("java_scanned", 0)
-                val summary = buildString {
-                    appendLine("СТАТИЧЕСКАЯ ИНВЕНТАРИЗАЦИЯ МОДУЛЕЙ · RUST CORE")
-                    appendLine()
-                    appendLine("Записей каталога: $total")
-                    appendLine("JSON-файлов просмотрено: $jsonScanned")
-                    appendLine("Java-файлов просмотрено: $javaScanned")
-                    appendLine("Совпадений в путях: $pathMatches")
-                    appendLine("Текстовых упоминаний: $textMatches")
-                    appendLine("Без статических совпадений: $noEvidence")
-                    appendLine()
-                    appendLine("Созданы module_categories_report.txt, module_inventory.csv и module_inventory.html.")
-                    appendLine("Совпадения по именам не доказывают наличие или работоспособность реализации.")
+                val summary = RustBridge.nativeSummarizeModuleInventory(nativeResult)
+                if (summary.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
+                    error(summary.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
                 }
                 finishProgress("Инвентаризация модулей завершена")
                 setStatus("Отчёты каталога созданы Rust-ядром")
