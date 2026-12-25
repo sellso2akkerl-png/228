@@ -3094,6 +3094,46 @@ pub fn inspect_archive_class_summary<R: Read + Seek>(reader: R) -> Result<ClassA
     Ok(summary)
 }
 
+
+/// Reads a bounded UTF-8 text file through the Rust core.
+pub fn read_text_file_bounded(path: &Path, max_bytes: u64) -> Result<String, String> {
+    let metadata = fs::metadata(path).map_err(|e| format!("File metadata: {e}"))?;
+    if !metadata.is_file() {
+        return Err("Selected path is not a regular file".to_owned());
+    }
+    if metadata.len() > max_bytes {
+        return Err(format!("Text file exceeds the {} byte limit", max_bytes));
+    }
+    let bytes = fs::read(path).map_err(|e| format!("Text file read: {e}"))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!("Text file exceeds the {} byte limit", max_bytes));
+    }
+    String::from_utf8(bytes).map_err(|e| format!("Text file is not valid UTF-8: {e}"))
+}
+
+#[cfg(test)]
+mod bounded_text_file_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn reads_utf8_text_within_limit() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all("class Example {}".as_bytes()).unwrap();
+        assert_eq!(
+            read_text_file_bounded(file.path(), 64).unwrap(),
+            "class Example {}"
+        );
+    }
+
+    #[test]
+    fn rejects_text_file_over_limit() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(b"12345").unwrap();
+        assert!(read_text_file_bounded(file.path(), 4).unwrap_err().contains("limit"));
+    }
+}
+
 // Android JNI smoke-test entry point. Keep the native ABI narrow and stable;
 // archive analysis functions are exposed incrementally after the bridge is verified.
 #[cfg(target_os = "android")]
@@ -3133,6 +3173,26 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeInspectArchive(
     }
 }
 
+
+
+/// Reads a bounded UTF-8 source/report file without routing file IO through Kotlin.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeReadTextFile(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+    file_path: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = env.get_string(&file_path)
+        .map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string())
+        .and_then(|path| read_text_file_bounded(Path::new(&path), 8 * 1024 * 1024));
+    let output = result.unwrap_or_else(|error| format!("[BEBEBE_RUST_READ_ERROR] {error}"));
+    match env.new_string(output) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
 
 /// Inspects a standalone Windows PE/DLL file without loading or executing it.
 #[cfg(target_os = "android")]
