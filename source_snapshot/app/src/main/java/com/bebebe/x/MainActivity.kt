@@ -14,7 +14,6 @@ import android.view.ViewGroup
 import android.widget.*
 import android.provider.OpenableColumns
 import java.io.*
-import java.security.MessageDigest
 import java.util.Collections
 import java.util.zip.*
 import org.benf.cfr.reader.api.CfrDriver
@@ -593,14 +592,6 @@ class MainActivity : Activity() {
             }
         }
         return uri.lastPathSegment ?: "archive"
-    }
-
-    private fun safePath(raw: String): String? {
-        val path = raw.replace('\\', '/')
-        if (path.startsWith("/")) return null
-        if (path.contains('\u0000')) return null
-        if (path.split('/').any { it == ".." }) return null
-        return path
     }
 
     private fun extractArchive(
@@ -1480,20 +1471,6 @@ class MainActivity : Activity() {
             showResult("Не удалось сравнить архивы: ${e.message ?: e.javaClass.simpleName}")
         }
     }
-
-    private fun sha256(file: File): ByteArray {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return digest.digest()
-    }
-
 
     private fun analyzeProtection() {
         val root = resultDir
