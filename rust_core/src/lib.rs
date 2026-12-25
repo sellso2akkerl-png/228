@@ -771,6 +771,16 @@ mod tests {
     }
 
     #[test]
+    fn rejects_zip_output_inside_resource_source() {
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("icon.png"), b"png").unwrap();
+        let output = source.path().join("export.zip");
+        let error = create_resource_zip(source.path(), &output).unwrap_err();
+        assert!(error.contains("outside the resource source directory"));
+        assert!(!output.exists());
+    }
+
+    #[test]
     fn creates_zip_with_only_allowlisted_resources() {
         let source = tempfile::tempdir().unwrap();
         fs::create_dir_all(source.path().join("assets")).unwrap();
