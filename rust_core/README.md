@@ -192,3 +192,8 @@ descriptions 4 KiB) and uses a multi-pattern matcher for path/name and Java
 text evidence instead of rescanning every catalog entry against every file.
 The JVM method index is capped at 200,000 signatures; the report records when
 that cap is reached so internal-link counts are not misread as complete.
+
+
+The combined `protection_analysis_report.txt` is assembled by Rust from the
+constant-pool indicator scan and the direct-invocation graph. Kotlin only
+invokes the JNI operation and displays the generated report.
