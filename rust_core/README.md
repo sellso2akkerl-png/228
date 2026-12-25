@@ -64,3 +64,11 @@ names, and heuristic protection indicators. The app writes this to
 it does not execute bytecode or claim to prove that protection mechanisms are
 active. DEX is counted in the archive inventory but is not parsed by this
 analysis.
+
+
+The Android Rust analysis JSON also includes bounded metadata for embedded
+Windows DLLs (PE machine, architecture, sections, imports/exports when present,
+and parser warnings) and the main attributes from `META-INF/MANIFEST.MF`.
+Manifest reads are limited to 1 MiB. DLL inspection uses the core's per-file
+and aggregate uncompressed-size limits. This is static metadata inspection:
+it does not load DLLs, execute code, or establish whether a component is used.
