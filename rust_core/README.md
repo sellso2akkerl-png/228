@@ -84,3 +84,17 @@ The Android resource workflow now routes both stages through the Rust JNI bridge
 - `nativeCreateResourceZip` builds the ZIP from that directory in Rust. The Kotlin layer only streams the finished temporary ZIP to the user-selected Storage Access Framework destination.
 
 The Rust ZIP writer skips symbolic links, rejects paths outside the canonical source directory, caps the file count at 20,000 and the aggregate uncompressed data at 512 MiB. The output contains ordinary resource files only; bytecode, native libraries, APKs and nested archives are excluded by the allowlist.
+
+
+## Module catalog inventory on Android
+
+The module inventory button now calls `nativeAnalyzeModuleInventory` through JNI.
+Rust scans bounded JSON catalogs and Java files from the CFR, Vineflower and
+Procyon output directories, then writes `module_categories_report.txt`,
+`module_inventory.csv` and searchable `module_inventory.html`.
+
+Limits are 10,000 JSON files (5 MiB each), 20,000 Java files (2 MiB each),
+with at most five evidence paths per catalog entry. Symlinks are skipped while
+walking directories. Catalog names are matched statically against Java paths
+and text; a match is not proof of an implemented or active feature. Obfuscation,
+dynamic registration and different naming can cause false negatives.
