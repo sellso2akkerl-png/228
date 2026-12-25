@@ -49,6 +49,10 @@ pub fn is_safe_archive_path(name: &str) -> bool {
     if name.is_empty() || name.contains('\0') || name.starts_with('/') || name.starts_with('\\') {
         return false;
     }
+    let bytes = name.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
     let path = Path::new(name);
     if path.components().any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_))) {
         return false;
