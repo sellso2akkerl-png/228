@@ -4236,6 +4236,24 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDirectoryComp
 
 #[cfg(target_os = "android")]
 #[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeProtectionGraph(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    raw_json: jni::objects::JString, fallback_class_count: jni::sys::jint
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string())
+        .and_then(|raw| {
+            let fallback = usize::try_from(fallback_class_count.max(0))
+                .map_err(|_| "Invalid fallback CLASS count".to_owned())?;
+            summarize_protection_graph(&raw, fallback)
+        });
+    let output = result.map(|(parsed, errors)| format!("{parsed},{errors}"))
+        .unwrap_or_else(|error| format!("[BEBEBE_RUST_GRAPH_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
 pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateProtectionAnalysis(
     mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
 ) -> jni::sys::jstring {
