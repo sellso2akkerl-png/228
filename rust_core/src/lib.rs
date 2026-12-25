@@ -217,6 +217,161 @@ pub fn parse_module_catalog(json: &str, source: &str) -> Result<Vec<CatalogItem>
     Ok(items)
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModuleEvidence {
+    pub item: CatalogItem,
+    pub status: String,
+    pub path_matches: Vec<String>,
+    pub text_matches: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModuleInventorySummary {
+    pub json_scanned: usize,
+    pub json_oversized: usize,
+    pub json_errors: usize,
+    pub java_scanned: usize,
+    pub java_oversized: usize,
+    pub java_errors: usize,
+    pub catalog_items: usize,
+    pub matched_by_path: usize,
+    pub matched_by_text_only: usize,
+    pub no_evidence: usize,
+    pub premium_count: usize,
+    pub hidden_count: usize,
+    pub entries: Vec<ModuleEvidence>,
+}
+
+fn collect_files_limited(dir: &Path, extension: &str, out: &mut Vec<PathBuf>, limit: usize) -> Result<(), String> {
+    if out.len() >= limit { return Ok(()); }
+    let entries = fs::read_dir(dir).map_err(|e| format!("Read directory {}: {e}", dir.display()))?;
+    for entry in entries {
+        if out.len() >= limit { break; }
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_symlink() { continue; }
+        let path = entry.path();
+        if kind.is_dir() {
+            collect_files_limited(&path, extension, out, limit)?;
+        } else if kind.is_file() && path.extension().and_then(|v| v.to_str())
+            .map(|v| v.eq_ignore_ascii_case(extension)).unwrap_or(false) {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn write_inventory_outputs(root: &Path, summary: &ModuleInventorySummary) -> Result<(), String> {
+    let csv_path = root.join("module_inventory.csv");
+    let mut csv_file = File::create(csv_path).map_err(|e| e.to_string())?;
+    {
+        let mut writer = csv::Writer::from_writer(&mut csv_file);
+        writer.write_record(["category","name","premium","hidden","description","catalog_source","evidence_status","evidence_files"])
+            .map_err(|e| e.to_string())?;
+        for entry in &summary.entries {
+            let paths = entry.path_matches.iter().chain(entry.text_matches.iter()).cloned().collect::<Vec<_>>().join("; ");
+            writer.write_record([
+                entry.item.category.as_str(), entry.item.name.as_str(),
+                if entry.item.premium {"true"} else {"false"},
+                if entry.item.hidden {"true"} else {"false"},
+                entry.item.description.as_str(), entry.item.source.as_str(),
+                entry.status.as_str(), paths.as_str()
+            ]).map_err(|e| e.to_string())?;
+        }
+        writer.flush().map_err(|e| e.to_string())?;
+    }
+
+    let mut html = String::from("<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Каталог модулей — BEBEBE X</title><style>body{font:15px system-ui;margin:20px;line-height:1.45}input{font:inherit;padding:9px;width:min(100%,520px)}table{border-collapse:collapse;width:100%;margin-top:16px}td,th{text-align:left;vertical-align:top;padding:9px;border-bottom:1px solid #9998}small{opacity:.7}</style></head><body><h1>Каталог модулей — статическая инвентаризация</h1>");
+    html.push_str(&format!("<p>Записей: {} · совпадений в путях: {} · упоминаний в тексте: {} · без совпадений: {}</p><p>Совпадение имени не подтверждает наличие или работоспособность реализации.</p><input id=\"q\" type=\"search\" placeholder=\"Поиск по таблице\"><table><thead><tr><th>Категория</th><th>Модуль</th><th>Описание</th><th>Статус</th><th>Файлы</th><th>Источник</th></tr></thead><tbody>", summary.catalog_items, summary.matched_by_path, summary.matched_by_text_only, summary.no_evidence));
+    for entry in &summary.entries {
+        let paths = entry.path_matches.iter().chain(entry.text_matches.iter()).cloned().collect::<Vec<_>>().join("<br>");
+        let flags = [if entry.item.premium {"premium"} else {""}, if entry.item.hidden {"hidden"} else {""}].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(", ");
+        html.push_str(&format!("<tr><td>{}</td><td><b>{}</b><br><small>{}</small></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            html_escape(&entry.item.category), html_escape(&entry.item.name), html_escape(&flags),
+            html_escape(&entry.item.description), html_escape(&entry.status), html_escape(&paths), html_escape(&entry.item.source)));
+    }
+    html.push_str("</tbody></table><script>const q=document.getElementById('q');q.addEventListener('input',()=>{const v=q.value.toLowerCase();document.querySelectorAll('tbody tr').forEach(r=>r.hidden=!r.innerText.toLowerCase().includes(v));});</script></body></html>");
+    fs::write(root.join("module_inventory.html"), html).map_err(|e| e.to_string())?;
+
+    let mut report = String::from("ПОИСК КАТЕГОРИЙ МОДУЛЕЙ — RUST CORE\n\n");
+    report.push_str(&format!("JSON просмотрено: {} · крупных пропущено: {} · ошибок: {}\nJava просмотрено: {} · крупных пропущено: {} · ошибок: {}\nУникальных записей каталога: {}\nPremium: {} · hidden: {}\nСовпадений в путях: {} · только текстовых упоминаний: {} · без совпадений: {}\n\n",
+        summary.json_scanned, summary.json_oversized, summary.json_errors, summary.java_scanned,
+        summary.java_oversized, summary.java_errors, summary.catalog_items, summary.premium_count,
+        summary.hidden_count, summary.matched_by_path, summary.matched_by_text_only, summary.no_evidence));
+    report.push_str("Сопоставление статическое и эвристическое. Оно не подтверждает наличие или работоспособность реализации; обфускация и динамическая регистрация могут скрывать связи.\n\n");
+    for entry in &summary.entries {
+        report.push_str(&format!("• {} [{}] — {}\n  Категория: {}\n  Источник: {}\n",
+            entry.item.name, [if entry.item.premium {"premium"} else {""}, if entry.item.hidden {"hidden"} else {""}].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(", "),
+            entry.status, entry.item.category, entry.item.source));
+        if !entry.item.description.is_empty() { report.push_str(&format!("  {}\n", entry.item.description.chars().take(400).collect::<String>())); }
+        for path in &entry.path_matches { report.push_str(&format!("  Путь: {}\n", path)); }
+        for path in &entry.text_matches { report.push_str(&format!("  Упоминание: {}\n", path)); }
+    }
+    fs::write(root.join("module_categories_report.txt"), report).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Scans JSON module catalogs and decompiled Java sources with bounded file counts/sizes.
+pub fn analyze_module_inventory(root: &Path) -> Result<ModuleInventorySummary, String> {
+    if !root.is_dir() { return Err("Analysis directory does not exist".to_owned()); }
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let mut json_files = Vec::new();
+    collect_files_limited(&root, "json", &mut json_files, 10_000)?;
+    let mut catalog = Vec::new();
+    let mut json_scanned = 0usize; let mut json_oversized = 0usize; let mut json_errors = 0usize;
+    for file in json_files {
+        let size = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
+        if size > 5 * 1024 * 1024 { json_oversized += 1; continue; }
+        let source = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().replace('\\', "/");
+        match fs::read_to_string(&file).ok().and_then(|s| parse_module_catalog(&s, &source).ok()) {
+            Some(items) => { json_scanned += 1; catalog.extend(items); }
+            None => json_errors += 1,
+        }
+    }
+    catalog.sort_by(|a,b| a.category.to_lowercase().cmp(&b.category.to_lowercase()).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    catalog.dedup_by(|a,b| a.category.eq_ignore_ascii_case(&b.category) && a.name.eq_ignore_ascii_case(&b.name));
+    let mut java_files = Vec::new();
+    for dir in ["decompiled","decompiled_vineflower","decompiled_procyon"] {
+        let path = root.join(dir);
+        if path.is_dir() { collect_files_limited(&path, "java", &mut java_files, 20_000)?; }
+    }
+    let mut evidence: Vec<ModuleEvidence> = catalog.into_iter().map(|item| ModuleEvidence { item, status:"no_static_match".to_owned(), path_matches:Vec::new(), text_matches:Vec::new() }).collect();
+    let mut java_scanned=0usize; let mut java_oversized=0usize; let mut java_errors=0usize;
+    for file in java_files {
+        let size=file.metadata().map(|m|m.len()).unwrap_or(u64::MAX);
+        if size>2*1024*1024 { java_oversized+=1; continue; }
+        let text=match fs::read_to_string(&file) { Ok(v)=>v.to_lowercase(), Err(_)=>{java_errors+=1;continue;} };
+        java_scanned+=1;
+        let relative=file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().replace('\\', "/");
+        let path_lower=relative.to_lowercase();
+        let compact_path:String=path_lower.chars().filter(|c|c.is_ascii_alphanumeric()).collect();
+        for entry in &mut evidence {
+            let name=entry.item.name.to_lowercase();
+            let compact:String=name.chars().filter(|c|c.is_ascii_alphanumeric()).collect();
+            if compact.len()>=5 && compact_path.contains(&compact) {
+                if entry.path_matches.len()<5 && !entry.path_matches.contains(&relative) { entry.path_matches.push(relative.clone()); }
+            } else if name.len()>=4 && text.contains(&name) {
+                if entry.text_matches.len()<5 && !entry.text_matches.contains(&relative) { entry.text_matches.push(relative.clone()); }
+            }
+        }
+    }
+    let matched_by_path=evidence.iter().filter(|e|!e.path_matches.is_empty()).count();
+    let matched_by_text_only=evidence.iter().filter(|e|e.path_matches.is_empty()&&!e.text_matches.is_empty()).count();
+    let no_evidence=evidence.len().saturating_sub(matched_by_path+matched_by_text_only);
+    for entry in &mut evidence {
+        entry.status=if !entry.path_matches.is_empty() {"path_name_match"} else if !entry.text_matches.is_empty() {"java_text_mention"} else {"no_static_match"}.to_owned();
+    }
+    let summary=ModuleInventorySummary {
+        json_scanned,json_oversized,json_errors,java_scanned,java_oversized,java_errors,
+        catalog_items:evidence.len(),matched_by_path,matched_by_text_only,no_evidence,
+        premium_count:evidence.iter().filter(|e|e.item.premium).count(),
+        hidden_count:evidence.iter().filter(|e|e.item.hidden).count(),entries:evidence
+    };
+    write_inventory_outputs(&root,&summary)?;
+    Ok(summary)
+}
+
 pub fn write_catalog_csv(items: &[CatalogItem], mut output: impl Write) -> Result<(), String> {
     let mut writer = csv::Writer::from_writer(&mut output);
     writer.write_record(["category", "name", "premium", "hidden", "description", "source"])
