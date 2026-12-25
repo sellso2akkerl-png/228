@@ -357,6 +357,34 @@ mod tests {
     }
 
     #[test]
+
+    #[test]
+    fn parses_minimal_pe64_dll_headers() {
+        let mut bytes = vec![0u8; 0x80 + 4 + 20 + 240 + 40];
+        bytes[0..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&(0x80u32).to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\\0\\0");
+        let coff = 0x84;
+        bytes[coff..coff + 2].copy_from_slice(&(0x8664u16).to_le_bytes());
+        bytes[coff + 2..coff + 4].copy_from_slice(&(1u16).to_le_bytes());
+        bytes[coff + 16..coff + 18].copy_from_slice(&(240u16).to_le_bytes());
+        bytes[coff + 18..coff + 20].copy_from_slice(&(0x2000u16).to_le_bytes());
+        let optional = coff + 20;
+        bytes[optional..optional + 2].copy_from_slice(&(0x20bu16).to_le_bytes());
+        bytes[optional + 68..optional + 70].copy_from_slice(&(3u16).to_le_bytes());
+        bytes[optional + 108..optional + 112].copy_from_slice(&(16u32).to_le_bytes());
+        let report = parse_pe_headers(&bytes).unwrap();
+        assert_eq!(report.machine_name, "x86_64");
+        assert!(report.is_64_bit);
+        assert!(report.is_dll);
+        assert_eq!(report.section_count, 1);
+    }
+
+    #[test]
+    fn rejects_non_pe_dll_bytes() {
+        assert!(parse_pe_headers(b"not a PE file").is_err());
+    }
+
     fn parses_java_class_header() {
         let bytes = [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 69, 0, 12];
         let header = parse_class_header(&bytes).unwrap();
