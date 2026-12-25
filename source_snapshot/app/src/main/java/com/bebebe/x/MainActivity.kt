@@ -1076,16 +1076,10 @@ class MainActivity : Activity() {
                         try {
                             val fallbackRelative = classFile.relativeTo(destination).path
                                 .substringBeforeLast('.', classFile.name) + ".java"
-                            val fallback = listOf(
-                                File(vineflowerDir, fallbackRelative),
-                                File(javaDir, fallbackRelative)
-                            ).firstOrNull { it.isFile }
-                            if (fallback != null) {
-                                val output = File(procyonDir, fallbackRelative)
-                                output.parentFile?.mkdirs()
-                                fallback.copyTo(output, overwrite = true)
-                                procyonFallbacks++
-                            }
+                            val fallbackResult = RustBridge.nativeCopyDecompilerFallback(
+                                destination.absolutePath, fallbackRelative
+                            )
+                            if (!fallbackResult.startsWith("ERROR:")) procyonFallbacks++
                         } catch (_: Exception) { }
                         if (procyonErrors <= 5) {
                             procyonErrorDetails.appendLine("CLASS: ${classFile.relativeTo(destination).path}")
