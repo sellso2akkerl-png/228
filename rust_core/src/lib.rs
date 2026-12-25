@@ -974,7 +974,7 @@ mod tests {
     fn scans_protection_indicators_from_extracted_class_directory() {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("classes")).unwrap();
-        let mut bytes = vec![0xCA,0xFE,0xBA,0xBE,0,0,0,61,0,2,1,0,0,24];
+        let mut bytes = vec![0xCA,0xFE,0xBA,0xBE,0,0,0,61,0,2,1,0,24];
         bytes.extend_from_slice(b"java/lang/reflect/Method");
         fs::write(root.path().join("classes/Sample.class"), bytes).unwrap();
         let report = scan_class_directory_protection(root.path()).unwrap();
