@@ -652,8 +652,38 @@ pub struct PeReport {
     pub is_dll: bool,
     pub subsystem: Option<u16>,
     pub clr_runtime_present: bool,
+    pub imports: Vec<PeImport>,
+    pub exports: Vec<String>,
     pub sections: Vec<PeSection>,
     pub warnings: Vec<String>,
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PeImport {
+    pub library: String,
+    pub functions: Vec<String>,
+}
+
+fn pe_rva_to_offset(rva: u32, sections: &[PeSection], bytes_len: usize) -> Option<usize> {
+    for section in sections {
+        let span = section.virtual_size.max(section.raw_size);
+        if rva >= section.virtual_address && rva - section.virtual_address < span {
+            let delta = (rva - section.virtual_address) as usize;
+            if delta >= section.raw_size as usize { return None; }
+            let raw = section.raw_size as usize;
+            let _ = raw;
+            // Raw file offset is attached separately by the section table in the parser.
+            return None;
+        }
+    }
+    if (rva as usize) < bytes_len { Some(rva as usize) } else { None }
+}
+
+fn read_c_string(bytes: &[u8], offset: usize, max_len: usize) -> Option<String> {
+    let tail = bytes.get(offset..)?;
+    let end = tail.iter().take(max_len).position(|b| *b == 0)?;
+    Some(String::from_utf8_lossy(&tail[..end]).into_owned())
 }
 
 fn read_u16_le(bytes: &[u8], offset: usize) -> Result<u16, String> {
