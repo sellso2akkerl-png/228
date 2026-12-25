@@ -182,9 +182,10 @@ pub struct ClassStringReport {
 }
 
 fn collect_catalog_items(value: &Value, out: &mut Vec<CatalogItem>, source: &str) {
+    if out.len() >= 5_000 { return; }
     match value {
         Value::Array(items) => {
-            for item in items { collect_catalog_items(item, out, source); }
+            for item in items { if out.len() >= 5_000 { break; } collect_catalog_items(item, out, source); }
         }
         Value::Object(map) => {
             let name = map.get("name").or_else(|| map.get("module"))
@@ -203,7 +204,7 @@ fn collect_catalog_items(value: &Value, out: &mut Vec<CatalogItem>, source: &str
                     });
                 }
             }
-            for child in map.values() { collect_catalog_items(child, out, source); }
+            for child in map.values() { if out.len() >= 5_000 { break; } collect_catalog_items(child, out, source); }
         }
         _ => {}
     }
@@ -806,12 +807,16 @@ pub fn analyze_module_inventory(root: &Path) -> Result<ModuleInventorySummary, S
     collect_files_limited(&root, "json", &mut json_files, 10_000)?;
     let mut catalog = Vec::new();
     let mut json_scanned = 0usize; let mut json_oversized = 0usize; let mut json_errors = 0usize;
+    let mut json_bytes=0u64;
     for file in json_files {
+        if catalog.len()>=5_000 { break; }
         let size = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
         if size > 5 * 1024 * 1024 { json_oversized += 1; continue; }
+        json_bytes=json_bytes.saturating_add(size);
+        if json_bytes>MAX_TOTAL_UNCOMPRESSED{break;}
         let source = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().replace('\\', "/");
         match fs::read_to_string(&file).ok().and_then(|s| parse_module_catalog(&s, &source).ok()) {
-            Some(items) => { json_scanned += 1; catalog.extend(items); }
+            Some(items) => { json_scanned += 1; catalog.extend(items.into_iter().take(5_000usize.saturating_sub(catalog.len()))); }
             None => json_errors += 1,
         }
     }
@@ -836,9 +841,12 @@ pub fn analyze_module_inventory(root: &Path) -> Result<ModuleInventorySummary, S
     let mut heuristic_categories: BTreeMap<String, Vec<String>> = category_rules.iter()
         .map(|(name, _)| ((*name).to_owned(), Vec::new())).collect();
     let mut java_scanned=0usize; let mut java_oversized=0usize; let mut java_errors=0usize;
+    let mut java_bytes=0u64;
     for file in java_files {
         let size=file.metadata().map(|m|m.len()).unwrap_or(u64::MAX);
         if size>2*1024*1024 { java_oversized+=1; continue; }
+        java_bytes=java_bytes.saturating_add(size);
+        if java_bytes>MAX_TOTAL_UNCOMPRESSED{break;}
         let text=match fs::read_to_string(&file) { Ok(v)=>v.to_lowercase(), Err(_)=>{java_errors+=1;continue;} };
         java_scanned+=1;
         let relative=file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().replace('\\', "/");
