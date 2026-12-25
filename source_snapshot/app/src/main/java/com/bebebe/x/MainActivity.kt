@@ -1416,12 +1416,15 @@ class MainActivity : Activity() {
         }
         try {
             setStatus("Rust: сравнение файлов и SHA-256…")
-            val result = JSONObject(RustBridge.nativeCompareDirectories(
+            val rawResult = RustBridge.nativeCompareDirectories(
                 first.absolutePath, second.absolutePath, (resultDir ?: filesDir).absolutePath
-            ))
-            if (result.has("error")) error(result.optString("error"))
+            )
+            val report = RustBridge.nativeSummarizeDirectoryComparison(rawResult)
+            if (report.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
+                error(report.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
+            }
             setStatus("Сравнение завершено Rust-ядром")
-            showResult(result.optString("report", "Отчёт сравнения не получен"))
+            showResult(report)
         } catch (e: Throwable) {
             setStatus("Ошибка сравнения")
             showResult("Не удалось сравнить архивы: ${e.message ?: e.javaClass.simpleName}")
