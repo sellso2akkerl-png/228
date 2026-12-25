@@ -1199,9 +1199,10 @@ pub fn create_class_index_jar(source_dir:&Path,output_file:&Path)->Result<(usize
     let file=OpenOptions::new().write(true).create_new(true).open(output_file).map_err(|e|format!("Create CLASS index failed: {e}"))?;
     let mut writer=zip::ZipWriter::new(file);
     let mut count=0usize;let mut total=0u64;
+    let mut class_files=Vec::new();
+    collect_files_limited(&root,"class",&mut class_files,MAX_ENTRIES+1)?;
     let result=(||->Result<(),String>{
-        for path in collect_all_files(&root,MAX_ENTRIES+1)?{
-            if !path.extension().and_then(|v|v.to_str()).map(|v|v.eq_ignore_ascii_case("class")).unwrap_or(false){continue;}
+        for path in class_files{
             let canonical=path.canonicalize().map_err(|e|e.to_string())?;
             if !canonical.starts_with(&root){continue;}
             let name=canonical.strip_prefix(&root).map_err(|e|e.to_string())?.to_string_lossy().replace('\\',"/");
