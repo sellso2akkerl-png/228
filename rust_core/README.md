@@ -10,7 +10,9 @@ the Rust core is validated.
 - Archive path traversal checks.
 - Allowlist for non-executable resource candidates.
 - JVM CLASS header/version parser and bounded constant-pool string extraction.
-- DEX header validation and DEX-header inventory inside ZIP/JAR archives.
+- PE/COFF header and section inspection for Windows DLL files, including architecture, subsystem, DLL flag, and CLR runtime-directory presence.
+- DLL discovery and PE-header inspection inside ZIP/JAR archives.
+- ZIP/JAR inventory counts for embedded DLL files.
 - JSON-serializable inspection report structures.
 - Static JVM CLASS constant-pool indicator scan for reflection, dynamic loading, debugger/runtime checks, integrity/digest, crypto, native linkage, and network API strings.
 - Plain-text protection indicator report with explicit heuristic limitations.
