@@ -1535,11 +1535,15 @@ class MainActivity : Activity() {
                         val name = item.optString("name", "")
                         val methods = item.optJSONArray("methods")
                         val ilSizes = item.optJSONArray("method_il_sizes")
+                        val ilPrefixes = item.optJSONArray("method_il_prefixes")
                         val methodNames = methods?.let { methodArray ->
                             (0 until minOf(methodArray.length(), 8)).map { methodIndex ->
                                 val methodName = methodArray.optString(methodIndex)
                                 val ilSize = ilSizes?.opt(methodIndex)
-                                if (ilSize is Number) "$methodName [IL: $ilSize байт]" else methodName
+                                val prefix = ilPrefixes?.opt(methodIndex)
+                                val sizeLabel = if (ilSize is Number) " [IL: $ilSize байт]" else ""
+                                val prefixLabel = if (prefix is String && prefix.isNotBlank()) " {bytes: $prefix}" else ""
+                                "$methodName$sizeLabel$prefixLabel"
                             }
                         } ?: emptyList()
                         if (name.isBlank()) null else "• " + (if (namespace.isBlank()) name else "$namespace.$name") +
@@ -1568,7 +1572,7 @@ class MainActivity : Activity() {
                     Библиотеки/импорты: $imports
                     Экспорты: $exports
 
-                    Это статический анализ PE-метаданных, не декомпиляция в C# или C/C++.
+                    Это статический анализ PE/.NET metadata. bytes — первые байты IL в hex, не декодированные инструкции и не исходный C#.
                     Отчёт JSON сохранён: ${reportFile.absolutePath}
                 """.trimIndent()
                 setStatus("Анализ DLL завершён")
