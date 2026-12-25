@@ -615,7 +615,7 @@ mod tests {
         b.extend_from_slice(&[1,0,5,b'v',b'a',b'l',b'u',b'e']);
         b.extend_from_slice(&[1,0,1,b'I']);
         b.extend_from_slice(&[1,0,9,b'S',b'i',b'g',b'n',b'a',b't',b'u',b'r',b'e']);
-        b.extend_from_slice(&[1,0,20]);
+        b.extend_from_slice(&[1,0,19]);
         b.extend_from_slice(b"Ljava/lang/Integer;");
         b.extend_from_slice(&[1,0,9,b'E',b'x',b'c',b'e',b'p',b't',b'i',b'o',b'n',b's']);
         b.extend_from_slice(&[1,0,19]);
