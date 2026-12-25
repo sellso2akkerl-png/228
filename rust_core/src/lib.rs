@@ -1592,6 +1592,7 @@ mod tests {
         assert!(b.path().join("statistics_report.txt").is_file());
         assert!(b.path().join("dependency_report.txt").is_file());
         assert_eq!(search_directory_text(b.path(),"Sample").unwrap().len(),1);
+        assert_eq!(list_directory_files(b.path(),"class").unwrap().len(),2);
     }
 
     #[test]
