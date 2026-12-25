@@ -1132,9 +1132,14 @@ pub fn write_decompiler_java(root:&Path,engine:&str,class_name:&str,source:&str)
         trimmed.strip_prefix("package ").and_then(|v|v.strip_suffix(';')).map(str::trim).filter(|v|!v.is_empty())
     });
     let normalized=class_name.replace('\\',"/");
-    let file_stem=Path::new(&normalized).file_stem().and_then(|v|v.to_str()).unwrap_or("Unknown");
-    let simple=safe_java_identifier(file_stem);
-    let fallback=Path::new(&normalized).parent().map(|p|p.to_string_lossy().replace('\\',"/").replace('/',".")).unwrap_or_default();
+    let leaf=normalized.rsplit('/').next().unwrap_or(&normalized);
+    let leaf=leaf.strip_suffix(".class").or_else(||leaf.strip_suffix(".java")).unwrap_or(leaf);
+    let simple=safe_java_identifier(leaf.rsplit('.').next().unwrap_or(leaf));
+    let fallback=Path::new(&normalized).parent()
+        .map(|p|p.to_string_lossy().replace('\\',"/").replace('/',"."))
+        .filter(|v|!v.is_empty())
+        .or_else(||normalized.rsplit_once('.').map(|(prefix,_)|prefix.to_owned()))
+        .unwrap_or_default();
     let package_name=package.map(str::to_owned).unwrap_or(fallback);
     let mut relative=PathBuf::new();
     if !package_name.is_empty(){for part in package_name.split('.').filter(|v|!v.is_empty()){relative.push(safe_java_identifier(part));}}
