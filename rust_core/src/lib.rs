@@ -397,26 +397,26 @@ pub fn analyze_directory_reports(root: &Path) -> Result<DirectoryAnalysisSummary
     let resource_exts = ["png","jpg","jpeg","webp","gif","bmp","webm","mp3","ogg","wav","ttf","otf","properties","txt","html","css","smali","dex","so","arsc"];
     let resources = files.iter().filter(|p| resource_exts.contains(&ext(p).as_str())).count();
     let total_bytes = files.iter().filter_map(|p| fs::metadata(p).ok().map(|m| m.len())).fold(0u64,u64::saturating_add);
-    let mut report = format!("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X\\n\\nВсего файлов: {}\\nCLASS-файлов: {}\\nВсего Java-вариантов от движков: {}\\nФайлов в decompiled_best: {}\\nJAR-библиотек: {}\\nПакетов Java: {}\\nМетодов (оценка): {}\\nПолей (оценка): {}\\nXML: {}\\nJSON: {}\\nДругих ресурсов: {}\\nОбщий размер: {} МБ\\n\\nПАКЕТЫ:\\n",
+    let mut report = format!("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X\n\nВсего файлов: {}\nCLASS-файлов: {}\nВсего Java-вариантов от движков: {}\nФайлов в decompiled_best: {}\nJAR-библиотек: {}\nПакетов Java: {}\nМетодов (оценка): {}\nПолей (оценка): {}\nXML: {}\nJSON: {}\nДругих ресурсов: {}\nОбщий размер: {} МБ\n\nПАКЕТЫ:\n",
         files.len(), class_files, java.len(), best.len(), jars, packages.len(), methods, fields, xml, json, resources, total_bytes/1024/1024);
-    for p in packages.iter().take(200) { report.push_str(p); report.push('\\n'); }
-    report.push_str("\\nБИБЛИОТЕКИ:\\n");
+    for p in packages.iter().take(200) { report.push_str(p); report.push('\n'); }
+    report.push_str("\nБИБЛИОТЕКИ:\n");
     for p in files.iter().filter(|p| ext(p)=="jar").take(100) {
-        report.push_str(&p.strip_prefix(&root).unwrap_or(p).to_string_lossy()); report.push('\\n');
+        report.push_str(&p.strip_prefix(&root).unwrap_or(p).to_string_lossy()); report.push('\n');
     }
     fs::write(root.join("statistics_report.txt"), &report).map_err(|e| e.to_string())?;
-    let mut dep = format!("АНАЛИЗ ЗАВИСИМОСТЕЙ\\n\\nCLASS-файлов: {}\\nJAR-библиотек: {}\\n\\nНАЙДЕННЫЕ JAR:\\n", class_files, jars);
+    let mut dep = format!("АНАЛИЗ ЗАВИСИМОСТЕЙ\n\nCLASS-файлов: {}\nJAR-библиотек: {}\n\nНАЙДЕННЫЕ JAR:\n", class_files, jars);
     let mut package_paths = std::collections::BTreeSet::new();
     for p in files.iter().filter(|p| ext(p)=="jar") {
-        dep.push_str(&p.strip_prefix(&root).unwrap_or(p).to_string_lossy()); dep.push('\\n');
+        dep.push_str(&p.strip_prefix(&root).unwrap_or(p).to_string_lossy()); dep.push('\n');
     }
-    dep.push_str("\\nПАКЕТЫ:\\n");
+    dep.push_str("\nПАКЕТЫ:\n");
     for p in files.iter().filter(|p| ext(p)=="class") {
         if let Some(parent) = p.parent().and_then(|v| v.strip_prefix(&root).ok()) {
             package_paths.insert(parent.to_string_lossy().replace('/','.').replace('\\','.'));
         }
     }
-    for p in package_paths.iter().take(250) { dep.push_str(p); dep.push('\\n'); }
+    for p in package_paths.iter().take(250) { dep.push_str(p); dep.push('\n'); }
     fs::write(root.join("dependency_report.txt"), dep).map_err(|e| e.to_string())?;
     Ok(DirectoryAnalysisSummary { files:files.len(),class_files,java_variants:java.len(),best_java_files:best.len(),jars,xml,json,resources,java_methods_estimate:methods,java_fields_estimate:fields,packages:packages.into_iter().take(200).collect(),total_bytes,report })
 }
@@ -450,10 +450,10 @@ pub fn compare_directories(first: &Path, second: &Path, report_dir: &Path) -> Re
         let ma=fs::metadata(pa).map_err(|e|e.to_string())?; let mb=fs::metadata(pb).map_err(|e|e.to_string())?;
         if ma.len()!=mb.len() || digest(pa)?!=digest(pb)? { changed.push(name.clone()); }
     }}
-    let mut report=format!("СРАВНЕНИЕ АРХИВОВ\\n\\nДобавлено: {}\\nУдалено: {}\\nИзменено: {}\\n\\nДОБАВЛЕННЫЕ ФАЙЛЫ:\\n",added.len(),removed.len(),changed.len());
-    for x in added.iter().take(200){report.push_str(&format!("+ {x}\\n"));}
-    report.push_str("\\nУДАЛЁННЫЕ ФАЙЛЫ:\\n"); for x in removed.iter().take(200){report.push_str(&format!("- {x}\\n"));}
-    report.push_str("\\nИЗМЕНЁННЫЕ ФАЙЛЫ:\\n"); for x in changed.iter().take(200){report.push_str(&format!("* {x}\\n"));}
+    let mut report=format!("СРАВНЕНИЕ АРХИВОВ\n\nДобавлено: {}\nУдалено: {}\nИзменено: {}\n\nДОБАВЛЕННЫЕ ФАЙЛЫ:\n",added.len(),removed.len(),changed.len());
+    for x in added.iter().take(200){report.push_str(&format!("+ {x}\n"));}
+    report.push_str("\nУДАЛЁННЫЕ ФАЙЛЫ:\n"); for x in removed.iter().take(200){report.push_str(&format!("- {x}\n"));}
+    report.push_str("\nИЗМЕНЁННЫЕ ФАЙЛЫ:\n"); for x in changed.iter().take(200){report.push_str(&format!("* {x}\n"));}
     fs::create_dir_all(report_dir).map_err(|e|e.to_string())?;
     fs::write(report_dir.join("compare_report.txt"),&report).map_err(|e|e.to_string())?;
     Ok(DirectoryCompareSummary{added:added.len(),removed:removed.len(),changed:changed.len(),report})
@@ -2026,6 +2026,48 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeProtectionDirec
         })).map_err(|e| e.to_string()));
     let output = result.unwrap_or_else(|error| serde_json::json!({"error": error}).to_string());
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeDirectory(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, root: jni::objects::JString
+) -> jni::sys::jstring {
+    let result = env.get_string(&root).map(|v| v.to_string_lossy().into_owned()).map_err(|e| e.to_string())
+        .and_then(|p| analyze_directory_reports(Path::new(&p)))
+        .and_then(|v| serde_json::to_string(&v).map_err(|e| e.to_string()));
+    let out = result.unwrap_or_else(|e| serde_json::json!({"error":e}).to_string());
+    match env.new_string(out) { Ok(v)=>v.into_raw(), Err(_)=>std::ptr::null_mut() }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCompareDirectories(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    first: jni::objects::JString, second: jni::objects::JString, report_dir: jni::objects::JString
+) -> jni::sys::jstring {
+    let a=env.get_string(&first).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let b=env.get_string(&second).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let d=env.get_string(&report_dir).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let result=a.and_then(|a|b.and_then(|b|d.and_then(|d|compare_directories(Path::new(&a),Path::new(&b),Path::new(&d)))))
+        .and_then(|v|serde_json::to_string(&v).map_err(|e|e.to_string()));
+    let out=result.unwrap_or_else(|e|serde_json::json!({"error":e}).to_string());
+    match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSearchDirectory(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    root: jni::objects::JString, query: jni::objects::JString
+) -> jni::sys::jstring {
+    let r=env.get_string(&root).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let q=env.get_string(&query).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let result=r.and_then(|r|q.and_then(|q|search_directory_text(Path::new(&r),&q)))
+        .and_then(|v|serde_json::to_string(&v).map_err(|e|e.to_string()));
+    let out=result.unwrap_or_else(|e|serde_json::json!({"error":e}).to_string());
+    match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
 }
 
 /// Produces a compact Rust-side JVM structure and protection summary for Android.
