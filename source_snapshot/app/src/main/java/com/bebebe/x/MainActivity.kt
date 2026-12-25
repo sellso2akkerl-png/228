@@ -188,6 +188,10 @@ class MainActivity : Activity() {
             pickArchive(PICK_FILE)
         }
 
+        addButton(content, "Анализ отдельной Windows DLL") {
+            pickArchive(PICK_DLL)
+        }
+
         addButton(content, "Извлечь ресурсы JAR") {
             pickArchive(PICK_RESOURCES)
         }
@@ -489,6 +493,7 @@ class MainActivity : Activity() {
 
         when (requestCode) {
             PICK_FILE -> processArchive(uri)
+            PICK_DLL -> processDll(uri)
             PICK_RESOURCES -> processResourceArchive(uri)
             PICK_FIRST -> {
                 processCompareFirst(uri)
@@ -1498,6 +1503,56 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun processDll(uri: Uri) {
+        Thread {
+            val copy = File(cacheDir, "bebebe_dll_${System.currentTimeMillis()}.dll")
+            try {
+                setStatus("Rust: анализ отдельной DLL…")
+                val raw = contentResolver.openInputStream(uri)
+                    ?: error("Не удалось открыть выбранную DLL")
+                raw.use { input ->
+                    FileOutputStream(copy).use { output ->
+                        copyBounded(input, output, MAX_DLL_BYTES)
+                    }
+                }
+                require(copy.length() >= 64L) { "Файл слишком мал для PE/DLL" }
+                val result = JSONObject(RustBridge.nativeInspectDll(copy.absolutePath))
+                if (result.has("error")) error(result.optString("error"))
+                val reportDir = File(filesDir, "bebebe_dll_reports").apply {
+                    check(mkdirs() || isDirectory) { "Не удалось создать папку отчётов" }
+                }
+                val reportFile = File(reportDir, "dll_report_${System.currentTimeMillis()}.json")
+                reportFile.writeText(result.toString(2))
+                val architecture = result.optString("architecture", "не определена")
+                val clr = result.optBoolean("clr_runtime_present", false)
+                val sections = result.optJSONArray("sections")?.length() ?: 0
+                val imports = result.optJSONArray("imports")?.length() ?: 0
+                val exports = result.optJSONArray("exports")?.length() ?: 0
+                val message = """
+                    PE / DLL АНАЛИЗ · RUST
+
+                    Файл: ${queryName(uri)}
+                    Архитектура: $architecture
+                    CLR/.NET runtime: ${if (clr) "обнаружен" else "не обнаружен"}
+                    Секции: $sections
+                    Библиотеки/импорты: $imports
+                    Экспорты: $exports
+
+                    Это статический анализ PE-метаданных, не декомпиляция в C# или C/C++.
+                    Отчёт JSON сохранён: ${reportFile.absolutePath}
+                """.trimIndent()
+                setStatus("Анализ DLL завершён")
+                runOnUiThread { showResult(message) }
+            } catch (error: Throwable) {
+                val message = error.message ?: error.javaClass.simpleName
+                setStatus("Ошибка анализа DLL")
+                runOnUiThread { showResult("Не удалось проанализировать DLL: $message") }
+            } finally {
+                copy.delete()
+            }
+        }.start()
+    }
+
     private fun processResourceArchive(uri: Uri) {
         Thread {
             val destination = File(filesDir, "bebebe_resource_export")
@@ -1663,6 +1718,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val PICK_FILE = 100
+        private const val PICK_DLL = 108
         private const val PICK_FIRST = 101
         private const val PICK_SECOND = 102
         private const val CREATE_ZIP = 103
@@ -1672,5 +1728,6 @@ class MainActivity : Activity() {
         private const val CREATE_CFR_MONITOR = 107
 
         private const val MAX_BYTES = 512L * 1024L * 1024L
+        private const val MAX_DLL_BYTES = 256L * 1024L * 1024L
     }
 }
