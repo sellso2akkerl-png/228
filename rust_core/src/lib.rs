@@ -2296,6 +2296,8 @@ pub struct PeReport {
     pub is_dll: bool,
     pub subsystem: Option<u16>,
     pub clr_runtime_present: bool,
+    pub dotnet_metadata_version: Option<String>,
+    pub dotnet_metadata_streams: Vec<String>,
     pub imports: Vec<PeImport>,
     pub exports: Vec<String>,
     pub sections: Vec<PeSection>,
@@ -2338,6 +2340,46 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, String> {
     let end = offset.checked_add(4).ok_or("PE offset overflow")?;
     let slice = bytes.get(offset..end).ok_or("PE structure truncated")?;
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+
+/// Reads the CLR metadata root and stream directory without interpreting or executing IL.
+fn inspect_dotnet_metadata(bytes: &[u8], sections: &[PeSection], clr_rva: Option<u32>) -> (Option<String>, Vec<String>) {
+    let Some(clr_rva) = clr_rva else { return (None, Vec::new()); };
+    let Some(clr_offset) = pe_rva_to_offset(clr_rva, sections, bytes.len()) else { return (None, Vec::new()); };
+    let Some(metadata_rva) = read_u32_le(bytes, clr_offset + 8).ok() else { return (None, Vec::new()); };
+    let Some(metadata_size) = read_u32_le(bytes, clr_offset + 12).ok() else { return (None, Vec::new()); };
+    if metadata_rva == 0 || metadata_size < 20 { return (None, Vec::new()); }
+    let Some(root) = pe_rva_to_offset(metadata_rva, sections, bytes.len()) else { return (None, Vec::new()); };
+    let Some(end) = root.checked_add((metadata_size as usize).min(16 * 1024 * 1024)) else { return (None, Vec::new()); };
+    if end > bytes.len() || bytes.get(root..root.saturating_add(4)) != Some(b"BSJB") { return (None, Vec::new()); }
+    let Some(version_len) = read_u32_le(bytes, root + 12).ok().map(|v| v as usize) else { return (None, Vec::new()); };
+    if version_len == 0 || version_len > 1024 { return (None, Vec::new()); }
+    let Some(version_start) = root.checked_add(16) else { return (None, Vec::new()); };
+    let Some(version_end) = version_start.checked_add(version_len) else { return (None, Vec::new()); };
+    if version_end > end { return (None, Vec::new()); }
+    let version = String::from_utf8_lossy(&bytes[version_start..version_end])
+        .trim_matches(char::from(0)).trim().to_owned();
+    let aligned = match version_end.checked_add(3) { Some(v) => v & !3, None => return (None, Vec::new()) };
+    let stream_count = match read_u16_le(bytes, aligned + 2) { Ok(v) => v.min(32), Err(_) => return (None, Vec::new()) };
+    let mut cursor = match aligned.checked_add(4) { Some(v) => v, None => return (None, Vec::new()) };
+    let mut streams = Vec::new();
+    for _ in 0..stream_count {
+        if cursor.checked_add(8).map_or(true, |v| v > end) { break; }
+        let offset = match read_u32_le(bytes, cursor) { Ok(v) => v as usize, Err(_) => break };
+        let size = match read_u32_le(bytes, cursor + 4) { Ok(v) => v as usize, Err(_) => break };
+        cursor += 8;
+        let name_tail = match bytes.get(cursor..end) { Some(v) => v, None => break };
+        let name_len = match name_tail.iter().take(32).position(|b| *b == 0) { Some(v) => v, None => break };
+        let name = String::from_utf8_lossy(&name_tail[..name_len]).to_string();
+        let padded = (name_len + 1 + 3) & !3;
+        cursor = match cursor.checked_add(padded) { Some(v) => v, None => break };
+        if offset <= metadata_size as usize && size <= (metadata_size as usize).saturating_sub(offset)
+            && !name.is_empty() && name.chars().all(|c| c.is_ascii_graphic()) {
+            streams.push(name);
+        }
+    }
+    (if version.is_empty() { None } else { Some(version) }, streams)
 }
 
 /// Parses PE/COFF headers and section metadata. It does not execute or modify the DLL.
@@ -2466,9 +2508,14 @@ pub fn parse_pe_headers(bytes: &[u8]) -> Result<PeReport, String> {
         }
     }
 
+    let clr_directory_rva = data_directory(14).filter(|(rva, size)| *rva != 0 && *size >= 16).map(|(rva, _)| rva);
+    let (dotnet_metadata_version, dotnet_metadata_streams) =
+        inspect_dotnet_metadata(bytes, &sections, clr_directory_rva);
+
     Ok(PeReport {
         machine, machine_name, is_64_bit, section_count, timestamp, characteristics,
         is_dll: characteristics & 0x2000 != 0, subsystem, clr_runtime_present,
+        dotnet_metadata_version, dotnet_metadata_streams,
         imports, exports, sections, warnings,
     })
 }
