@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn parses_minimal_dex_header() {
         let mut bytes = vec![0u8; 0x70];
-        bytes[0..8].copy_from_slice(b"dex\\n035\\0");
+        bytes[0..8].copy_from_slice(b"dex\n035\\0");
         bytes[32..36].copy_from_slice(&(0x70u32).to_le_bytes());
         bytes[36..40].copy_from_slice(&(0x70u32).to_le_bytes());
         bytes[40..44].copy_from_slice(&(0x12345678u32).to_le_bytes());
@@ -372,7 +372,7 @@ mod tests {
 
     #[test]
     fn rejects_truncated_dex_header() {
-        assert!(parse_dex_header(b"dex\\n035\\0").is_err());
+        assert!(parse_dex_header(b"dex\n035\\0").is_err());
     }
 
 }
@@ -513,7 +513,7 @@ pub struct DexHeader {
 /// instructions or infer runtime behavior.
 pub fn parse_dex_header(bytes: &[u8]) -> Result<DexHeader, String> {
     if bytes.len() < 0x70 { return Err("DEX header is truncated".to_owned()); }
-    if &bytes[0..4] != b"dex\\n" || bytes[7] != 0 {
+    if &bytes[0..4] != b"dex\n" || bytes[7] != 0 {
         return Err("Invalid DEX magic".to_owned());
     }
     if !bytes[4..7].iter().all(|b| b.is_ascii_digit()) {
