@@ -26,6 +26,8 @@ pub struct ArchiveEntryInfo {
     pub is_class: bool,
     pub is_dex: bool,
     pub is_dll: bool,
+    pub is_nested_archive: bool,
+    pub is_manifest: bool,
     pub is_resource_candidate: bool,
     pub safe_path: bool,
 }
@@ -109,6 +111,9 @@ pub fn inspect_archive<R: Read + Seek>(reader: R) -> Result<ArchiveReport, Strin
         let class_file = name.to_ascii_lowercase().ends_with(".class");
         let dex_file = name.to_ascii_lowercase().ends_with(".dex");
         let dll_file = name.to_ascii_lowercase().ends_with(".dll");
+        let lower_name = name.to_ascii_lowercase();
+        let nested_archive = lower_name.ends_with(".jar") || lower_name.ends_with(".zip");
+        let manifest = lower_name == "meta-inf/manifest.mf";
         let resource = !directory && safe && is_allowed_resource(&name);
 
         report.entries_seen += 1;
@@ -130,6 +135,8 @@ pub fn inspect_archive<R: Read + Seek>(reader: R) -> Result<ArchiveReport, Strin
             is_class: class_file,
             is_dex: dex_file,
             is_dll: dll_file,
+            is_nested_archive: nested_archive,
+            is_manifest: manifest,
             is_resource_candidate: resource,
             safe_path: safe,
         });
@@ -322,6 +329,15 @@ pub fn inspect_class_strings(bytes: &[u8], class_name: &str) -> Result<ClassStri
 mod tests {
     use super::*;
 
+
+
+    #[test]
+    fn parses_jar_manifest_attributes_and_continuations() {
+        let manifest = parse_jar_manifest("Manifest-Version: 1.0\\r\\nMain-Class: example.Main\\r\\nLong-Value: first\\r\\n second\\r\\n\\r\\nName: ignored\\r\\n");
+        assert_eq!(manifest.main_attributes.get("main-class").unwrap(), "example.Main");
+        assert_eq!(manifest.main_attributes.get("long-value").unwrap(), "firstsecond");
+        assert!(!manifest.main_attributes.contains_key("name"));
+    }
 
     #[test]
     fn parses_nested_module_catalog_and_writes_csv() {
@@ -867,4 +883,42 @@ pub fn inspect_archive_dlls<R: Read + Seek>(reader: R) -> Result<Vec<DllEntryRep
         }
     }
     Ok(reports)
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct JarManifest {
+    pub main_attributes: std::collections::BTreeMap<String, String>,
+}
+
+/// Parses the main section of a JAR manifest, including continuation lines.
+/// Attribute names are normalized to lowercase; values are kept as text.
+pub fn parse_jar_manifest(text: &str) -> JarManifest {
+    let mut attributes = std::collections::BTreeMap::new();
+    let mut previous_key: Option<String> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.is_empty() { break; }
+        if line.starts_with(' ') {
+            if let Some(key) = previous_key.as_ref() {
+                if let Some(value) = attributes.get_mut(key) {
+                    value.push_str(&line[1..]);
+                }
+            }
+            continue;
+        }
+        if let Some((key, value)) = line.split_once(':') {
+            let normalized = key.trim().to_ascii_lowercase();
+            if !normalized.is_empty() {
+                let value = value.strip_prefix(' ').unwrap_or(value).to_owned();
+                attributes.insert(normalized.clone(), value);
+                previous_key = Some(normalized);
+            } else {
+                previous_key = None;
+            }
+        } else {
+            previous_key = None;
+        }
+    }
+    JarManifest { main_attributes: attributes }
 }
