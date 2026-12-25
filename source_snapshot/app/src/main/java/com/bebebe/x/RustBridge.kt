@@ -30,6 +30,8 @@ object RustBridge {
 
     external fun nativeSearchDirectory(resultDirectory: String, query: String): String
 
+    external fun nativeListFiles(resultDirectory: String, extension: String): String
+
     external fun nativeCreateDirectoryZip(sourceDirectory: String, outputZip: String): String
 
     external fun nativeCreateRecoveredProject(resultDirectory: String): String
