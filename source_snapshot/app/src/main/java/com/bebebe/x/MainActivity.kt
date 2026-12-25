@@ -1694,10 +1694,12 @@ class MainActivity : Activity() {
             try {
                 val root = resultDir ?: error("Нет папки с результатами")
                 setStatus("Rust: создание ZIP…")
-                val result = JSONObject(RustBridge.nativeCreateDirectoryZip(root.absolutePath, tempZip.absolutePath))
-                if (result.has("error")) error(result.optString("error"))
-                val entries = result.optInt("files")
-                val bytes = result.optLong("bytes")
+                val nativeResult = RustBridge.nativeCreateDirectoryZip(root.absolutePath, tempZip.absolutePath)
+                val summary = RustBridge.nativeSummarizeDirectoryExport(nativeResult)
+                if (summary.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
+                    error(summary.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
+                }
+                require(tempZip.isFile && tempZip.length() > 0L) { "Rust не создал ZIP-файл" }
                 val output = contentResolver.openOutputStream(uri)
                     ?: error("Не удалось открыть выбранное место сохранения")
                 tempZip.inputStream().use { input ->
@@ -1712,9 +1714,7 @@ class MainActivity : Activity() {
                     }
                 }
                 finishProgress("Экспорт завершён")
-                showResult(
-                    "ЭКСПОРТ ЗАВЕРШЁН\n\nФайлов в ZIP: $entries\nЗаписано данных: ${bytes / 1024 / 1024} МБ\n\nАрхив сохранён."
-                )
+                showResult(summary)
             } catch (e: Throwable) {
                 showResult("Ошибка экспорта Rust: ${e.message ?: e.javaClass.simpleName}")
             } finally {
