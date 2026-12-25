@@ -31,10 +31,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import com.strobel.decompiler.Decompiler as ProcyonDecompiler
 import com.strobel.decompiler.DecompilerSettings
 import com.strobel.decompiler.PlainTextOutput
-import org.objectweb.asm.ClassReader
-import org.objectweb.asm.ClassWriter
-import org.objectweb.asm.Opcodes
-import org.objectweb.asm.tree.ClassNode
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jetbrains.java.decompiler.struct.StructClass
@@ -1201,57 +1197,21 @@ class MainActivity : Activity() {
 
                 if (runProcyon) updateProgress("Procyon · завершено", classFiles.size, classFiles.size, if (runVineflower) 4 else 3)
 
-                // ASM: проверка структуры каждого class-файла без исполнения кода.
-                var asmOk = 0
-                var asmErrors = 0
-                val asmReport = File(destination, "asm_analysis.csv")
-                asmReport.bufferedWriter().use { out ->
-                    out.appendLine("file,class_name,major_version,access,super_name,interfaces,fields,methods,status")
-                    classFiles.forEachIndexed { asmIndex, classFile ->
-                        if (asmIndex % 10 == 0 || asmIndex == classFiles.lastIndex) {
-                            updateProgress("ASM · проверка байткода", asmIndex + 1, classFiles.size, asmStage)
-                        }
-                        val relative = classFile.relativeTo(destination).path
-                            .replace(",", "_")
-                        try {
-                            val node = ClassNode(Opcodes.ASM9)
-                            ClassReader(classFile.readBytes()).accept(node, 0)
-                            val row = listOf(
-                                relative,
-                                node.name ?: "",
-                                (node.version and 0xFFFF).toString(),
-                                node.access.toString(),
-                                node.superName ?: "",
-                                node.interfaces?.joinToString("|") ?: "",
-                                node.fields?.size?.toString() ?: "0",
-                                node.methods?.size?.toString() ?: "0",
-                                "OK"
-                            ).joinToString(",") { value ->
-                                "\"" + value.replace("\"", "\"\"") + "\""
-                            }
-                            out.appendLine(row)
-                            asmOk++
-                        } catch (e: Throwable) {
-                            val row = listOf(
-                                relative,
-                                "",
-                                "",
-                                "",
-                                "",
-                                "",
-                                "",
-                                "",
-                                "ERROR: ${e.javaClass.simpleName}"
-                            ).joinToString(",") { value ->
-                                "\"" + value.replace("\"", "\"\"") + "\""
-                            }
-                            out.appendLine(row)
-                            asmErrors++
-                        }
-                    }
+                // Rust performs bounded CLASS structure validation and writes asm_analysis.csv.
+                setStatus("Rust · проверка структуры CLASS и графа вызовов…")
+                val rustStructure = try {
+                    JSONObject(RustBridge.nativeAnalyzeProtectionDirectory(destination.absolutePath))
+                } catch (error: Throwable) {
+                    JSONObject().put("error", error.message ?: error.javaClass.simpleName)
                 }
-
-                updateProgress("ASM · завершено", classFiles.size, classFiles.size, asmStage)
+                val rustGraph = rustStructure.optJSONObject("graph")
+                val asmOk = rustGraph?.optInt("classes_parsed", 0) ?: 0
+                val asmErrors = rustGraph?.optInt("classes_with_errors", classFiles.size - asmOk)
+                    ?: classFiles.size
+                if (rustStructure.has("error")) {
+                    File(destination, "asm_analysis.csv").writeText("file,status\\nERROR,\"${rustStructure.optString("error")}\"\\n")
+                }
+                updateProgress("Rust · структура CLASS завершена", classFiles.size, classFiles.size, asmStage)
 
                 // Сопоставление результатов трёх декомпиляторов.
                 // Все исходные варианты сохраняются; decompiled_best содержит выбор эвристики.
@@ -1619,619 +1579,64 @@ class MainActivity : Activity() {
         }
         Thread {
             try {
-                setStatus("Rust: статический анализ CLASS…")
-                val rustProtectionSummary = try {
-                    val nativeJson = JSONObject(RustBridge.nativeAnalyzeProtectionDirectory(root.absolutePath))
-                    if (nativeJson.has("error")) {
-                        "Rust-анализ недоступен: ${nativeJson.optString("error")}"
-                    } else {
-                        "Rust CLASS: ${nativeJson.optInt("classes_scanned")} разобрано, " +
-                            "${nativeJson.optInt("classes_with_parse_errors")} ошибок. " +
-                            "Отчёт: protection_rust_report.txt"
-                    }
-                } catch (nativeError: Throwable) {
-                    "Rust-анализ недоступен: ${nativeError.message ?: nativeError.javaClass.simpleName}"
-                }
-                setStatus("ASM: глубокий анализ методов и связей…")
-                val files = root.walkTopDown()
-                    .filter { it.isFile && it.name != "protection_analysis_report.txt" }
-                    .toList()
-                val classFiles = files.filter { it.extension.equals("class", true) }
-                val dexFiles = files.filter { it.extension.equals("dex", true) }
-                val indicators = linkedMapOf(
-                    "Рефлексия и динамические вызовы" to 0,
-                    "Динамическая загрузка кода" to 0,
-                    "Проверка отладки / эмулятора" to 0,
-                    "Проверка подписи / целостности" to 0,
-                    "Криптография и преобразование строк" to 0,
-                    "Нативные библиотеки и вызовы" to 0,
-                    "Сетевые обращения" to 0,
-                    "Признаки обфускации имён" to 0
-                )
-                val needles = linkedMapOf(
-                    "Рефлексия и динамические вызовы" to listOf("java/lang/reflect", "java.lang.reflect", "MethodHandles", "invokedynamic"),
-                    "Динамическая загрузка кода" to listOf("DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader", "URLClassLoader", "loadClass"),
-                    "Проверка отладки / эмулятора" to listOf("isDebuggerConnected", "waitingForDebugger", "ro.debuggable", "goldfish", "ranchu", "Build.FINGERPRINT"),
-                    "Проверка подписи / целостности" to listOf("getSigningInfo", "GET_SIGNATURES", "SigningInfo", "MessageDigest", "PackageManager"),
-                    "Криптография и преобразование строк" to listOf("javax/crypto/Cipher", "Cipher.getInstance", "AES/GCM", "SecretKeySpec", "Base64"),
-                    "Нативные библиотеки и вызовы" to listOf("System.loadLibrary", "Runtime.load", " native "),
-                    "Сетевые обращения" to listOf("HttpURLConnection", "okhttp3", "java/net/Socket", "HttpsURLConnection", "WebSocket")
-                )
-                val samples = linkedMapOf<String, MutableList<String>>()
-                val parsedClasses = mutableListOf<org.objectweb.asm.tree.ClassNode>()
-                val parseErrors = mutableListOf<String>()
-
-                classFiles.forEach { file ->
-                    try {
-                        val node = org.objectweb.asm.tree.ClassNode()
-                        org.objectweb.asm.ClassReader(file.readBytes()).accept(
-                            node,
-                            org.objectweb.asm.ClassReader.SKIP_DEBUG or org.objectweb.asm.ClassReader.SKIP_FRAMES
-                        )
-                        parsedClasses.add(node)
-                    } catch (e: Exception) {
-                        if (parseErrors.size < 20) parseErrors.add("${file.relativeTo(root).path}: ${e.javaClass.simpleName}")
-                    }
-                    val raw = try { String(file.readBytes(), Charsets.ISO_8859_1) } catch (_: Exception) { "" }
-                    needles.forEach { (name, terms) ->
-                        if (terms.any { raw.contains(it, true) }) {
-                            indicators[name] = (indicators[name] ?: 0) + 1
-                            val list = samples.getOrPut(name) { mutableListOf() }
-                            if (list.size < 12) list.add(file.relativeTo(root).path)
-                        }
-                    }
-                    val shortName = file.nameWithoutExtension
-                    if (shortName.length <= 2 || shortName.matches(Regex("[IlO0-9_$]{1,3}"))) {
-                        indicators["Признаки обфускации имён"] = (indicators["Признаки обфускации имён"] ?: 0) + 1
-                        val list = samples.getOrPut("Признаки обфускации имён") { mutableListOf() }
-                        if (list.size < 12) list.add(file.relativeTo(root).path)
-                    }
-                }
-
-                val knownClassNames = parsedClasses.map { it.name }.toHashSet()
-                // Keep only call-graph edges whose exact owner/name/descriptor exists
-                // in the parsed archive; class-only matches can otherwise create phantom targets.
-                val knownMethodSignatures = parsedClasses.flatMap { node ->
-                    val owner = node.name.replace('/', '.')
-                    node.methods.map { method -> "$owner.${method.name}${method.desc}" }
-                }.toHashSet()
-                val knownMethodNamesByOwner = parsedClasses.associate { node ->
-                    node.name to node.methods.map { it.name }.toSet()
-                }
-                var unresolvedInternalMethodReferences = 0
-                var unresolvedMissingMethodName = 0
-                var unresolvedDescriptorMismatch = 0
-                val unresolvedInternalMethodSamples = linkedSetOf<String>()
-                val methodFindings = mutableListOf<String>()
-                val classLinks = linkedMapOf<String, MutableSet<String>>()
-                val methodLinks = linkedMapOf<String, MutableSet<String>>()
-                val flaggedMethods = linkedMapOf<String, MutableSet<String>>()
-                val methodCategoryCounts = linkedMapOf<String, Int>()
-                val methodCategorySamples = linkedMapOf<String, MutableList<String>>()
-                val dynamicLinkageFindings = mutableListOf<String>()
-                val apiFamilyCounts = linkedMapOf<String, Int>()
-                val apiFamilySamples = linkedMapOf<String, MutableList<String>>()
-                fun recordApiFamily(family: String, sourceMethod: String, target: String) {
-                    apiFamilyCounts[family] = (apiFamilyCounts[family] ?: 0) + 1
-                    val samples = apiFamilySamples.getOrPut(family) { mutableListOf() }
-                    if (samples.size < 100) {
-                        val sample = "$sourceMethod -> $target"
-                        if (sample !in samples) samples.add(sample)
-                    }
-                }
-                val bootstrapUsageCounts = linkedMapOf<String, Int>()
-                val bootstrapUsageSamples = linkedMapOf<String, MutableList<String>>()
-                val bootstrapUsageCallers = linkedMapOf<String, MutableSet<String>>()
-                val bootstrapArgumentKindCounts = linkedMapOf<String, Int>()
-                val bootstrapArgumentSamples = linkedMapOf<String, MutableList<String>>()
-                val bootstrapHandleSamples = mutableListOf<String>()
-                var bootstrapHandleCount = 0
-                var bootstrapHandleResolvedMethods = 0
-                var bootstrapHandleUnresolvedMethods = 0
-                var bootstrapHandleFieldReferences = 0
-                var dynamicLinkageCount = 0
-                val sensitiveTerms = linkedMapOf(
-                    "Подпись / целостность" to listOf("getPackageInfo", "getSigningInfo", "hasSigningCertificate", "MessageDigest", "digest", "checkSignatures"),
-                    "Отладчик / среда выполнения" to listOf("isDebuggerConnected", "waitingForDebugger", "getprop", "Build.FINGERPRINT", "ro.debuggable"),
-                    "Динамическая загрузка" to listOf("loadClass", "DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader", "System.load", "loadLibrary"),
-                    "Рефлексия" to listOf("forName", "getDeclaredMethod", "getDeclaredField", "getMethod", "invoke", "MethodHandles"),
-                    "Криптография" to listOf("getInstance", "doFinal", "SecretKeySpec", "Mac"),
-                    "Сеть / телеметрия" to listOf("openConnection", "newCall", "execute", "enqueue", "Socket", "connect")
-                )
-
-                parsedClasses.forEach { node ->
-                    val classDisplay = node.name.replace('/', '.')
-                    node.methods.forEach { method ->
-                        val hits = linkedMapOf<String, MutableList<String>>()
-                        val calledClasses = linkedSetOf<String>()
-                        val sourceMethod = "$classDisplay.${method.name}${method.desc}"
-                        val calledMethods = linkedSetOf<String>()
-                        method.instructions?.toArray()?.forEach { instruction ->
-                            if (instruction is org.objectweb.asm.tree.MethodInsnNode) {
-                                val owner = instruction.owner
-                                val target = owner.replace('/', '.') + "." + instruction.name + instruction.desc
-                                when {
-                                    owner.startsWith("javax/crypto/") || owner.startsWith("java/security/") ->
-                                        recordApiFamily("Криптография / хеширование", sourceMethod, target)
-                                    owner.startsWith("java/net/") || owner.startsWith("javax/net/") ||
-                                        owner.startsWith("okhttp3/") || owner.startsWith("okio/") ->
-                                        recordApiFamily("Сетевые API", sourceMethod, target)
-                                    owner.startsWith("java/lang/reflect/") || owner == "java/lang/Class" ||
-                                        owner.startsWith("java/lang/invoke/") ->
-                                        recordApiFamily("Reflection / MethodHandles", sourceMethod, target)
-                                    owner.startsWith("dalvik/system/") || owner == "java/lang/ClassLoader" ||
-                                        owner == "java/net/URLClassLoader" ->
-                                        recordApiFamily("Загрузка классов", sourceMethod, target)
-                                    owner.startsWith("java/io/") || owner.startsWith("java/nio/file/") ->
-                                        recordApiFamily("Файловый ввод-вывод", sourceMethod, target)
-                                }
-                                sensitiveTerms.forEach { (category, terms) ->
-                                    if (terms.any { term -> instruction.name.contains(term, true) || owner.contains(term, true) || target.contains(term, true) }) {
-                                        hits.getOrPut(category) { mutableListOf() }.add(target)
-                                    }
-                                }
-                                if (knownClassNames.contains(owner)) {
-                                    val targetClass = owner.replace('/', '.')
-                                    val targetMethod = "$targetClass.${instruction.name}${instruction.desc}"
-                                    if (targetMethod in knownMethodSignatures) {
-                                        calledMethods.add(targetMethod)
-                                    } else {
-                                        unresolvedInternalMethodReferences++
-                                        if (instruction.name in knownMethodNamesByOwner[owner].orEmpty()) {
-                                            unresolvedDescriptorMismatch++
-                                        } else {
-                                            unresolvedMissingMethodName++
-                                        }
-                                        if (unresolvedInternalMethodSamples.size < 40) {
-                                            unresolvedInternalMethodSamples.add("$sourceMethod -> $targetMethod")
-                                        }
-                                    }
-                                    if (owner != node.name) calledClasses.add(targetClass)
-                                }
-                            } else if (instruction is org.objectweb.asm.tree.InvokeDynamicInsnNode) {
-                                hits.getOrPut("invokedynamic (динамическое связывание)") { mutableListOf() }.add("invokedynamic ${instruction.name}${instruction.desc}")
-                                dynamicLinkageCount++
-                                val bootstrap = instruction.bsm
-                                if (bootstrap.owner == "java/lang/invoke/StringConcatFactory") {
-                                    recordApiFamily("invokedynamic: StringConcatFactory", sourceMethod, instruction.name + instruction.desc)
-                                } else if (bootstrap.owner == "java/lang/invoke/LambdaMetafactory") {
-                                    recordApiFamily("invokedynamic: LambdaMetafactory", sourceMethod, instruction.name + instruction.desc)
-                                } else {
-                                    recordApiFamily("invokedynamic: прочие bootstrap-цели", sourceMethod, bootstrap.owner + "." + bootstrap.name + bootstrap.desc)
-                                }
-                                val bootstrapTarget = "${bootstrap.owner.replace('/', '.') }.${bootstrap.name}${bootstrap.desc}"
-                                bootstrapUsageCounts[bootstrapTarget] = (bootstrapUsageCounts[bootstrapTarget] ?: 0) + 1
-                                val callers = bootstrapUsageCallers.getOrPut(bootstrapTarget) { linkedSetOf() }
-                                callers.add(sourceMethod)
-                                val bootstrapSamples = bootstrapUsageSamples.getOrPut(bootstrapTarget) { mutableListOf() }
-                                if (bootstrapSamples.size < 8 && sourceMethod !in bootstrapSamples) {
-                                    bootstrapSamples.add(sourceMethod)
-                                }
-                                instruction.bsmArgs.forEach { argument ->
-                                    if (argument is org.objectweb.asm.Handle) {
-                                        bootstrapHandleCount++
-                                        val handleOwner = argument.owner.replace('/', '.')
-                                        val handleTarget = "$handleOwner.${argument.name}${argument.desc}"
-                                        val isFieldHandle = argument.tag in setOf(
-                                            org.objectweb.asm.Opcodes.H_GETFIELD,
-                                            org.objectweb.asm.Opcodes.H_GETSTATIC,
-                                            org.objectweb.asm.Opcodes.H_PUTFIELD,
-                                            org.objectweb.asm.Opcodes.H_PUTSTATIC
-                                        )
-                                        if (isFieldHandle) {
-                                            bootstrapHandleFieldReferences++
-                                        } else if (handleTarget in knownMethodSignatures) {
-                                            bootstrapHandleResolvedMethods++
-                                        } else {
-                                            bootstrapHandleUnresolvedMethods++
-                                        }
-                                        if (bootstrapHandleSamples.size < 160) {
-                                            val resolution = when {
-                                                isFieldHandle -> "ссылка на поле; отдельная карта полей не строится"
-                                                handleTarget in knownMethodSignatures -> "метод найден в разобранном наборе"
-                                                else -> "метод не разрешён в разобранном наборе"
-                                            }
-                                            val sample = "$sourceMethod -> $handleTarget [tag=${argument.tag}; $resolution]"
-                                            if (sample !in bootstrapHandleSamples) bootstrapHandleSamples.add(sample)
-                                        }
-                                    }
-                                    val kind = when (argument) {
-                                        is org.objectweb.asm.Handle -> "Handle"
-                                        is org.objectweb.asm.Type -> "Type"
-                                        is org.objectweb.asm.ConstantDynamic -> "ConstantDynamic"
-                                        is String -> "String"
-                                        is Int -> "Int"
-                                        is Long -> "Long"
-                                        is Float -> "Float"
-                                        is Double -> "Double"
-                                        else -> argument?.javaClass?.simpleName ?: "null"
-                                    }
-                                    bootstrapArgumentKindCounts[kind] = (bootstrapArgumentKindCounts[kind] ?: 0) + 1
-                                    val samples = bootstrapArgumentSamples.getOrPut(kind) { mutableListOf() }
-                                    if (samples.size < 6) {
-                                        val description = when (argument) {
-                                            is org.objectweb.asm.Handle -> "${argument.owner.replace('/', '.') }.${argument.name}${argument.desc} (tag=${argument.tag})"
-                                            is org.objectweb.asm.Type -> argument.descriptor
-                                            is org.objectweb.asm.ConstantDynamic -> "${argument.name}:${argument.descriptor}; bootstrap=${argument.bootstrapMethod.owner.replace('/', '.') }.${argument.bootstrapMethod.name}; args=${argument.bootstrapMethodArgumentCount}"
-                                            is String -> argument.take(100)
-                                            else -> argument.toString()
-                                        }
-                                        if (description !in samples) samples.add(description)
-                                    }
-                                }
-                                if (dynamicLinkageFindings.size < 240) {
-                                    val handleArgs = instruction.bsmArgs
-                                        .filterIsInstance<org.objectweb.asm.Handle>()
-                                        .map { handle -> "${handle.owner.replace('/', '.') }.${handle.name}${handle.desc}" }
-                                    val typeArgs = instruction.bsmArgs
-                                        .filterIsInstance<org.objectweb.asm.Type>()
-                                        .map { type -> type.descriptor }
-                                    val constantDynamicArgs = instruction.bsmArgs
-                                        .filterIsInstance<org.objectweb.asm.ConstantDynamic>()
-                                        .map { constant -> "${constant.name}:${constant.descriptor} (bootstrap=${constant.bootstrapMethod.owner.replace('/', '.') }.${constant.bootstrapMethod.name})" }
-                                    dynamicLinkageFindings.add(
-                                        "$sourceMethod\n" +
-                                            "    invokedynamic: ${instruction.name}${instruction.desc}\n" +
-                                            "    bootstrap: $bootstrapTarget (tag=${bootstrap.tag})\n" +
-                                            "    method-handle arguments: " +
-                                            (handleArgs.take(8).joinToString().ifBlank { "нет" }) +
-                                            (if (typeArgs.isNotEmpty()) "\n    type arguments: ${typeArgs.take(8).joinToString()}" else "") +
-                                            (if (constantDynamicArgs.isNotEmpty()) "\n    ConstantDynamic arguments: ${constantDynamicArgs.take(8).joinToString()}" else "")
-                                    )
-                                }
-                            }
-                        }
-                        if (calledClasses.isNotEmpty()) classLinks.getOrPut(classDisplay) { linkedSetOf() }.addAll(calledClasses)
-                        if (calledMethods.isNotEmpty()) methodLinks[sourceMethod] = calledMethods
-                        hits.forEach { (category, targets) ->
-                            flaggedMethods.getOrPut(sourceMethod) { linkedSetOf() }.add(category)
-                            methodCategoryCounts[category] = (methodCategoryCounts[category] ?: 0) + 1
-                            val categorySamples = methodCategorySamples.getOrPut(category) { mutableListOf() }
-                            if (categorySamples.size < 20) categorySamples.add(
-                                "$classDisplay.${method.name}${method.desc} -> " + targets.distinct().take(4).joinToString()
-                            )
-                            if (methodFindings.size < 120) methodFindings.add(
-                                "[$category] $classDisplay.${method.name}${method.desc}\n" +
-                                    "    Вызовы: " + targets.distinct().take(8).joinToString()
-                            )
-                        }
-                    }
-                }
-
-                val incomingCalls = linkedMapOf<String, MutableSet<String>>()
-                methodLinks.forEach { (caller, targets) ->
-                    targets.forEach { target -> incomingCalls.getOrPut(target) { linkedSetOf() }.add(caller) }
-                }
-                fun confidenceFor(categories: Set<String>): String {
-                    return when {
-                        categories.any { it == "Подпись / целостность" || it == "Отладчик / среда выполнения" } ->
-                            "СРЕДНЯЯ: найден вызов профильного API; назначение нужно подтвердить контекстом"
-                        categories.any { it == "Динамическая загрузка" || it == "Рефлексия" || it == "Криптография" || it == "Сеть / телеметрия" } ->
-                            "НИЗКАЯ–СРЕДНЯЯ: API может использоваться для обычной функциональности"
-                        categories.any { it.contains("invokedynamic") } ->
-                            "НИЗКАЯ: динамическое связывание само по себе не доказывает проверку защиты"
-                        else -> "НИЗКАЯ: эвристический статический индикатор"
-                    }
-                }
-                val classIncomingLinks = linkedMapOf<String, MutableSet<String>>()
-                classLinks.forEach { (from, targets) ->
-                    targets.forEach { target -> classIncomingLinks.getOrPut(target) { linkedSetOf() }.add(from) }
-                }
-                val methodsByClass = parsedClasses.associate { node -> node.name.replace('/', '.') to node.methods.size }
-                val flaggedMethodsByClass = flaggedMethods.entries.groupBy { it.key.substringBeforeLast('.', "") }
-
-                val entryPointFindings = mutableListOf<String>()
-                val entryPointNames = setOf(
-                    "main", "<clinit>", "init", "onInitialize", "onInitializeClient",
-                    "initialize", "onCreate", "onStart", "onResume", "onEnable",
-                    "onDisable", "register", "registerEvents", "setup"
-                )
-                parsedClasses.forEach { node ->
-                    node.methods.forEach { method ->
-                        val annotationText = (method.visibleAnnotations.orEmpty() + method.invisibleAnnotations.orEmpty())
-                            .joinToString(" ") { it.desc }
-                        val nameMatch = method.name in entryPointNames
-                        val annotationMatch = annotationText.contains("EventHandler", true) ||
-                            annotationText.contains("Subscribe", true) ||
-                            annotationText.contains("Entrypoint", true)
-                        if (nameMatch || annotationMatch) {
-                            val reasons = mutableListOf<String>()
-                            if (nameMatch) reasons.add("имя метода похоже на точку запуска/инициализации")
-                            if (annotationMatch) reasons.add("аннотация похожа на регистрацию события")
-                            entryPointFindings.add(
-                                "${node.name.replace('/', '.') }.${method.name}${method.desc} — ${reasons.joinToString("; ")}"
-                            )
-                        }
-                    }
-                }
-                val entryPointReport = buildString {
-                    appendLine("КАНДИДАТЫ В ТОЧКИ ВХОДА И ИНИЦИАЛИЗАЦИИ")
-                    appendLine("Найдено кандидатов: ${entryPointFindings.size}")
-                    appendLine("Это эвристический список по именам методов и дескрипторам аннотаций.")
-                    appendLine("Кандидат не обязательно вызывается при запуске; обфускация может скрыть реальные точки входа.")
-                    appendLine()
-                    entryPointFindings.distinct().sorted().take(500).forEach { appendLine("• $it") }
-                    if (entryPointFindings.size > 500) appendLine("Показаны первые 500 кандидатов.")
-                }
-                val extensionCounts = files.groupingBy { it.extension.lowercase().ifBlank { "[без расширения]" } }.eachCount()
-                val coverageReport = buildString {
-                    appendLine("ПОКРЫТИЕ И ОГРАНИЧЕНИЯ СТАТИЧЕСКОГО АНАЛИЗА")
-                    appendLine("Всего файлов в обработанном каталоге: ${files.size}")
-                    appendLine("CLASS: ${classFiles.size}; успешно разобрано: ${parsedClasses.size}; ошибки: ${parseErrors.size}")
-                    appendLine("DEX: ${dexFiles.size}; инструкции DEX этим анализатором не разбираются.")
-                    appendLine("Доля успешно разобранных CLASS: ${if (classFiles.isEmpty()) "нет CLASS" else "${parsedClasses.size * 100 / classFiles.size}%"}")
-                    appendLine("Другие типы файлов по расширениям:")
-                    extensionCounts.entries.filter { it.key !in setOf("class", "dex") }
-                        .sortedByDescending { it.value }.take(30)
-                        .forEach { appendLine("  • ${it.key}: ${it.value}") }
-                    appendLine()
-                    appendLine("Покрытие ограничено JVM CLASS, доступными строками и прямыми ссылками ASM.")
-                    appendLine("Не анализируются инструкции DEX, нативный машинный код, сетевое поведение во время выполнения и удалённые компоненты.")
-                    appendLine("Отсутствие совпадений не доказывает отсутствие функции или механизма защиты.")
-                }
-                val classMapReport = buildString {
-                    appendLine("КАРТА КЛАССОВ И СТАТИЧЕСКИХ СВЯЗЕЙ")
-                    appendLine("Разобрано классов: ${parsedClasses.size}")
-                    appendLine("Классов с исходящими прямыми связями: ${classLinks.size}")
-                    appendLine("Классов, на которые ссылаются другие классы: ${classIncomingLinks.size}")
-                    appendLine("Метрики основаны только на разобранных JVM CLASS и прямых вызовах.")
-                    appendLine()
-                    parsedClasses.map { it.name.replace('/', '.') }.distinct().sorted().forEach { className ->
-                        val outgoing = classLinks[className].orEmpty().sorted()
-                        val incoming = classIncomingLinks[className].orEmpty().sorted()
-                        val flagged = flaggedMethodsByClass[className].orEmpty()
-                        val categories = flagged.flatMap { it.value }.toSortedSet()
-                        appendLine("КЛАСС: $className")
-                        appendLine("Методов в байткоде: ${methodsByClass[className] ?: 0}")
-                        appendLine("Методов с индикаторами: ${flagged.size}")
-                        appendLine("Категории: ${categories.joinToString().ifBlank { "нет" }}")
-                        appendLine("Прямые исходящие связи: ${outgoing.size}")
-                        outgoing.forEach { appendLine("  → $it") }
-                        appendLine("Прямые входящие связи: ${incoming.size}")
-                        incoming.forEach { appendLine("  ← $it") }
-                        if (outgoing.isEmpty() && incoming.isEmpty()) appendLine("Связи не обнаружены в пределах разобранного набора.")
-                        appendLine()
-                    }
-                    appendLine("Отсутствие отображённых связей не означает, что класс изолирован во время выполнения.")
-                    appendLine("Граф не охватывает гарантированно рефлексию, JNI, вызовы из DEX и внешних библиотек.")
-                }
-                val methodMapReport = buildString {
-                    appendLine("КАРТА МЕТОДОВ С ИНДИКАТОРАМИ")
-                    appendLine("Всего методов с индикаторами: ${flaggedMethods.size}")
-                    appendLine("Связи — только прямые разрешённые ссылки JVM CLASS.")
-                    appendLine()
-                    appendLine("СВОДКА ПО КАТЕГОРИЯМ")
-                    methodCategoryCounts.entries.sortedByDescending { it.value }.forEach { (category, count) ->
-                        appendLine("• $category: $count методов")
-                    }
-                    val packageSummary = flaggedMethods.keys.groupingBy { method ->
-                        method.substringBeforeLast('.', "").substringBeforeLast('.', "<без пакета>")
-                    }.eachCount().toList().sortedByDescending { it.second }
-                    appendLine()
-                    appendLine("ПАКЕТЫ С НАХОДКАМИ")
-                    appendLine("Пакетов с отмеченными методами: ${packageSummary.size}")
-                    packageSummary.take(100).forEach { (pkg, count) ->
-                        appendLine("• $pkg — методов с индикаторами: $count")
-                    }
-                    appendLine()
-                    appendLine("МЕТОДЫ С НАИБОЛЬШИМ ЧИСЛОМ ВХОДЯЩИХ СВЯЗЕЙ")
-                    val mostCalled = flaggedMethods.keys.map { target ->
-                        target to incomingCalls[target].orEmpty().size
-                    }.sortedByDescending { it.second }.take(30)
-                    if (mostCalled.isEmpty()) appendLine("Нет методов с индикаторами.")
-                    mostCalled.forEach { (target, count) ->
-                        appendLine("• $target — прямых вызывающих: $count")
-                    }
-                    appendLine()
-                    flaggedMethods.entries.sortedBy { it.key }.forEach { (target, categories) ->
-                        val callers = incomingCalls[target].orEmpty().sorted()
-                        val outgoing = methodLinks[target].orEmpty().size
-                        val owner = target.substringBeforeLast('.', "")
-                        val relatedClasses = linkedSetOf<String>()
-                        if (owner.isNotBlank()) {
-                            classLinks[owner]?.let { relatedClasses.addAll(it) }
-                            classLinks.forEach { (from, targets) ->
-                                if (owner in targets) relatedClasses.add(from)
-                            }
-                        }
-                        appendLine("МЕТОД: $target")
-                        appendLine("КАТЕГОРИИ: ${categories.joinToString()}")
-                        appendLine("ДОСТОВЕРНОСТЬ: ${confidenceFor(categories)}")
-                        appendLine("ПРЯМЫЕ ВЫЗЫВАЮЩИЕ: ${callers.size}")
-                        appendLine("РАЗРЕШЁННЫЕ ИСХОДЯЩИЕ ВЫЗОВЫ: $outgoing")
-                        if (callers.isEmpty()) appendLine("  Не найдены среди разрешённых внутренних ссылок.")
-                        else callers.forEach { appendLine("  ← $it") }
-                        appendLine("СВЯЗАННЫЕ КЛАССЫ ПО ПРЯМЫМ ВЫЗОВАМ: ${relatedClasses.size}")
-                        relatedClasses.sorted().forEach { appendLine("  • $it") }
-                        appendLine()
-                    }
-                    appendLine("Ограничение: отсутствие вызывающего в графе не означает, что метод недостижим.")
-                    appendLine("Рефлексия, JNI, reflection, внешние библиотеки и динамическая загрузка могут не отражаться в графе.")
-                }
-                val report = buildString {
-                    appendLine("АНАЛИЗ ЗАЩИТЫ BEBEBE X 5.5.0")
-                    appendLine()
-                    appendLine("Всего файлов: ${files.size}")
-                    appendLine("Файлов кода CLASS/DEX: ${classFiles.size + dexFiles.size}")
-                    appendLine("CLASS: ${classFiles.size}")
-                    appendLine("DEX: ${dexFiles.size}")
-                    appendLine("Успешно разобрано CLASS: ${parsedClasses.size}")
-                    appendLine("Ошибок разбора CLASS: ${parseErrors.size}")
-                    appendLine()
-                    appendLine("ИНДИКАТОРЫ (эвристические совпадения по сырым строкам CLASS):")
-                    indicators.forEach { (name, count) ->
-                        appendLine("$name: $count файлов")
-                        samples[name]?.forEach { appendLine("  • $it") }
-                    }
-                    appendLine("Примечание: это поиск текстовых фрагментов в constant pool, а не подсчёт инструкций вызова.")
-                    appendLine()
-                    appendLine("МЕТОДЫ С РЕЛЕВАНТНЫМИ ВЫЗОВАМИ (ASM)")
-                    if (methodCategoryCounts.isEmpty()) appendLine("Совпадений по инструкциям вызова не найдено.")
-                    methodCategoryCounts.forEach { (category, count) ->
-                        appendLine("$category: $count методов")
-                        methodCategorySamples[category]?.forEach { appendLine("  • $it") }
-                    }
-                    appendLine()
-                    appendLine("ПОДРОБНЫЕ НАЙДЕННЫЕ МЕТОДЫ")
-                    if (methodFindings.isEmpty()) appendLine("Нет подтверждённых совпадений по вызовам.")
-                    methodFindings.forEach { appendLine(it) }
-                    appendLine()
-                    appendLine("СВЯЗИ МЕЖДУ КЛАССАМИ (по прямым вызовам)")
-                    appendLine("Классов с исходящими связями: ${classLinks.size}")
-                    classLinks.entries.take(80).forEach { (from, targets) ->
-                        appendLine("• $from")
-                        targets.take(12).forEach { appendLine("    → $it") }
-                    }
-                    appendLine()
-                    appendLine("ГРАФ ВЫЗОВОВ МЕЖДУ МЕТОДАМИ (только прямые ссылки на CLASS внутри набора)")
-                    val methodEdgeCount = methodLinks.values.sumOf { it.size }
-                    appendLine("Методов-источников: ${methodLinks.size}")
-                    appendLine("Разрешённых прямых связей метод → метод: $methodEdgeCount")
-                    appendLine("Внутренних ссылок на отсутствующие/неразобранные сигнатуры: $unresolvedInternalMethodReferences")
-                    appendLine("Из них: имя метода не найдено у владельца: $unresolvedMissingMethodName")
-                    appendLine("Из них: имя есть, но JVM-дескриптор не совпал: $unresolvedDescriptorMismatch")
-                    appendLine("Классы-владельцы в этой выборке присутствуют среди разобранных CLASS; причина может быть в неполном архиве или различии версий/дескрипторов.")
-                    if (unresolvedInternalMethodSamples.isNotEmpty()) {
-                        appendLine("Примеры неразрешённых внутренних ссылок:")
-                        unresolvedInternalMethodSamples.forEach { appendLine("  • $it") }
-                    }
-                    if (methodLinks.isEmpty()) appendLine("Внутренние прямые вызовы не обнаружены.")
-                    appendLine("Связь считается разрешённой только при совпадении владельца, имени и JVM-дескриптора метода.")
-                    methodLinks.entries.take(250).forEach { (from, targets) ->
-                        appendLine("• $from")
-                        targets.take(12).forEach { appendLine("    → $it") }
-                    }
-                    if (methodLinks.size > 250) appendLine("Показаны первые 250 методов-источников; полный граф ограничен объёмом отчёта.")
-                    appendLine()
-                    appendLine("ДИНАМИЧЕСКОЕ СВЯЗЫВАНИЕ: BOOTSTRAP И METHOD HANDLE")
-                    appendLine("Инструкций invokedynamic: $dynamicLinkageCount")
-                    appendLine("Записей с bootstrap-контекстом: ${dynamicLinkageFindings.size}")
-                    if (dynamicLinkageFindings.isEmpty()) appendLine("Инструкции invokedynamic не найдены.")
-                    dynamicLinkageFindings.forEach { appendLine("• $it") }
-                    if (dynamicLinkageCount > dynamicLinkageFindings.size) appendLine("Показаны первые ${dynamicLinkageFindings.size} записей.")
-                    appendLine()
-                    appendLine("ГРУППИРОВКА BOOTSTRAP-ЦЕЛЕЙ")
-                    appendLine("Уникальных bootstrap-целей: ${bootstrapUsageCounts.size}")
-                    bootstrapUsageCounts.entries.sortedByDescending { it.value }.take(80).forEach { (target, count) ->
-                        val uniqueCallerCount = bootstrapUsageCallers[target]?.size ?: 0
-                        appendLine("• $target — вызовов: $count; уникальных вызывающих методов: $uniqueCallerCount")
-                        bootstrapUsageSamples[target].orEmpty().forEach { sample -> appendLine("    вызывающий метод: $sample") }
-                    }
-                    if (bootstrapUsageCounts.size > 80) appendLine("Показаны первые 80 целей по числу вызовов.")
-                    appendLine()
-                    appendLine("СТАТИСТИКА АРГУМЕНТОВ BOOTSTRAP")
-                    val totalBootstrapArguments = bootstrapArgumentKindCounts.values.sum()
-                    appendLine("Всего аргументов bootstrap: $totalBootstrapArguments")
-                    appendLine("Уникальных типов аргументов: ${bootstrapArgumentKindCounts.size}")
-                    bootstrapArgumentKindCounts.entries.sortedByDescending { it.value }.forEach { (kind, count) ->
-                        appendLine("• $kind — $count")
-                        bootstrapArgumentSamples[kind].orEmpty().forEach { sample -> appendLine("    пример: $sample") }
-                    }
-                    appendLine("Статистика учитывает аргументы всех инструкций invokedynamic; примеры ограничены шестью на тип.")
-                    appendLine()
-                    appendLine("ССЫЛКИ METHODHANDLE ИЗ АРГУМЕНТОВ BOOTSTRAP")
-                    appendLine("Всего аргументов Handle: $bootstrapHandleCount")
-                    appendLine("Разрешённых ссылок на методы внутри набора CLASS: $bootstrapHandleResolvedMethods")
-                    appendLine("Неразрешённых ссылок на методы: $bootstrapHandleUnresolvedMethods")
-                    appendLine("Ссылок на поля (не входят в разрешение сигнатур методов): $bootstrapHandleFieldReferences")
-                    bootstrapHandleSamples.forEach { appendLine("• $it") }
-                    if (bootstrapHandleCount > bootstrapHandleSamples.size) {
-                        appendLine("Показаны первые ${bootstrapHandleSamples.size} ссылок.")
-                    }
-                    appendLine("Разрешение выполняется по владельцу, имени и JVM-дескриптору метода; ссылки Handle не считаются обычными инструкциями вызова.")
-                    appendLine()
-                    appendLine("Группировка отражает статические ссылки в байткоде, а не подтверждённое выполнение.")
-                    appendLine("Bootstrap-цели и method-handle аргументы — статические ссылки; это не доказывает фактическое выполнение.")
-                    appendLine()
-                    appendLine("КТО ВЫЗЫВАЕТ МЕТОДЫ С ИНДИКАТОРАМИ")
-                    appendLine("Методов с релевантными вызовами: ${flaggedMethods.size}")
-                    var callerRows = 0
-                    flaggedMethods.entries.forEach { (target, categories) ->
-                        if (callerRows >= 100) return@forEach
-                        val callers = incomingCalls[target].orEmpty()
-                        appendLine("• [${categories.joinToString()}] $target")
-                        if (callers.isEmpty()) appendLine("    Внутренние прямые вызывающие методы не найдены.")
-                        else callers.take(6).forEach { appendLine("    ← $it") }
-                        callerRows++
-                    }
-                    if (flaggedMethods.size > 100) appendLine("Показаны первые 100 методов с индикаторами.")
-                    appendLine()
-                    appendLine("ОЦЕНКА ДОСТОВЕРНОСТИ НАХОДОК")
-                    appendLine("Высокая: только после подтверждения полного контекста и логики результата; один API-вызов этого не доказывает.")
-                    appendLine("Средняя: найден профильный API проверки подписи/отладки, но назначение и ветвление требуют проверки.")
-                    appendLine("Низкая–средняя: динамическая загрузка, криптография, рефлексия и сеть могут относиться к обычным функциям.")
-                    appendLine("Низкая: invokedynamic, общие системные свойства и отдельный MessageDigest без анализа результата.")
-                    appendLine("Индивидуальные оценки по каждому методу приведены в protection_method_map.txt.")
-                    appendLine("Оценка описывает силу статического признака, а не вероятность вредоносности или факт срабатывания.")
-                    appendLine()
-                    appendLine("ОГРАНИЧЕНИЯ")
-                    appendLine("Это статический анализ инструкций JVM CLASS через ASM и эвристический поиск строк.")
-                    appendLine("DEX-файлы подсчитываются, но их инструкции этим проходом не разбираются.")
-                    appendLine("Совпадения показывают вызовы API, а не доказывают назначение или выполнение проверки.")
-                    appendLine("Строковый поиск может давать ложные совпадения; reflection, JNI и динамические переходы могут скрывать связи.")
-                    appendLine("Показаны сигнатуры методов и прямые ссылки между классами; исходный код методов не исполняется.")
-                    if (parseErrors.isNotEmpty()) {
-                        appendLine()
-                        appendLine("ПРИМЕРЫ ОШИБОК РАЗБОРА")
-                        parseErrors.forEach { appendLine("• $it") }
-                    }
-                    appendLine()
-                    appendLine("Найденные индикаторы не блокируют распаковку, декомпиляцию, ASM-анализ или экспорт.")
-                    appendLine("Анализатор не изменяет APK/JAR и не отключает проверки внутри исследуемого приложения.")
-                    appendLine("Лицензирование, авторизация и проверки целостности не изменялись.")
-                }
-                val apiMapReport = buildString {
-                    appendLine("КАРТА ВЫЗОВОВ API ПО СЕМЕЙСТВАМ")
-                    appendLine("Подсчёт основан на инструкциях вызова в разобранных JVM CLASS.")
-                    appendLine()
-                    apiFamilyCounts.entries.sortedByDescending { it.value }.forEach { (family, count) ->
-                        appendLine("$family: $count инструкций")
-                        apiFamilySamples[family].orEmpty().forEach { appendLine("  • $it") }
-                        if (count > apiFamilySamples[family].orEmpty().size) appendLine("  … список примеров ограничен первыми 100")
-                        appendLine()
-                    }
-                    appendLine("StringConcatFactory — стандартная конкатенация строк JVM, сама по себе не доказывает декодирование или обфускацию.")
-                    appendLine("LambdaMetafactory — стандартная реализация lambda-выражений.")
-                    appendLine("Прочие bootstrap-цели требуют контекстного анализа; их наличие не доказывает скрытое выполнение.")
-                    appendLine("Счётчики отражают статические инструкции, а не фактическое выполнение.")
-                    appendLine("DEX, JNI, reflection-переходы и внешние библиотеки могут быть покрыты не полностью.")
-                }
-                File(root, "protection_analysis_report.txt").writeText(report)
-                File(root, "protection_method_map.txt").writeText(methodMapReport)
-                File(root, "protection_class_map.txt").writeText(classMapReport)
-                File(root, "protection_api_map.txt").writeText(apiMapReport)
-                File(root, "protection_entry_points.txt").writeText(entryPointReport)
-                File(root, "protection_coverage_report.txt").writeText(coverageReport)
-                setStatus("Глубокий анализ защиты завершён")
-                showResult(report + "\n\n" + rustProtectionSummary +
-                    "\n\nОтчёты сохранены: protection_rust_report.txt, protection_analysis_report.txt, protection_method_map.txt, protection_class_map.txt, protection_api_map.txt, protection_entry_points.txt и protection_coverage_report.txt")
-                runOnUiThread { exportButton.isEnabled = true }
-            } catch (e: Exception) {
-                setStatus("Ошибка анализа защиты")
-                showResult("Не удалось выполнить анализ защиты: " + e.message)
-            }
-        }.start()
-    }
-
-    private fun createRecoveredProject() {
-        val root = resultDir
-        if (root == null || !root.isDirectory) {
-            showResult("Сначала выбери и обработай APK, JAR или ZIP.")
-            return
-        }
-        Thread {
-            try {
-                setStatus("Rust: создание восстановленного Gradle-проекта…")
-                val result = JSONObject(RustBridge.nativeCreateRecoveredProject(root.absolutePath))
+                setStatus("Rust: структурный анализ и граф прямых вызовов…")
+                val result = JSONObject(RustBridge.nativeAnalyzeProtectionDirectory(root.absolutePath))
                 if (result.has("error")) error(result.optString("error"))
-                val report = result.optString("report", File(root, "recovery_report.txt").readText())
-                finishProgress("Gradle-проект создан")
-                setStatus("Проект создан Rust-ядром")
-                showResult(report + "\n\nПроект включён в следующий экспорт ZIP.")
+                val graph = result.optJSONObject("graph") ?: JSONObject()
+                val out = StringBuilder()
+                out.appendLine("СТАТИЧЕСКИЙ АНАЛИЗ ЗАЩИТЫ · RUST CORE")
+                out.appendLine()
+                out.appendLine("CLASS разобрано: ${result.optInt("classes_scanned")}")
+                out.appendLine("Ошибок разбора: ${result.optInt("classes_with_parse_errors")}")
+                out.appendLine("Методов: ${graph.optInt("methods")}")
+                out.appendLine("Прямых вызовов: ${graph.optInt("invocation_sites")}")
+                out.appendLine("Внутренних связей методов: ${graph.optInt("internal_method_links")}")
+                out.appendLine("Внешних/неразрешённых ссылок: ${graph.optInt("unresolved_method_links")}")
+                out.appendLine("Кандидатов точек входа по имени: ${graph.optInt("entry_point_candidates")}")
+                out.appendLine()
+                out.appendLine("ИНДИКАТОРЫ (эвристика по строкам constant pool)")
+                val indicators = result.optJSONArray("indicators") ?: org.json.JSONArray()
+                for (i in 0 until indicators.length()) {
+                    val item = indicators.optJSONObject(i) ?: continue
+                    out.appendLine("${item.optString("category")}: ${item.optInt("matching_classes")} классов")
+                    val samples = item.optJSONArray("matched_strings")
+                    if (samples != null && samples.length() > 0) {
+                        out.appendLine("  Строки: " + (0 until samples.length()).joinToString(", ") { samples.optString(it) })
+                    }
+                }
+                out.appendLine()
+                out.appendLine("API-СЕМЕЙСТВА (прямые инструкции вызова)")
+                val families = graph.optJSONObject("api_families") ?: JSONObject()
+                val familyNames = families.keys()
+                while (familyNames.hasNext()) {
+                    val key = familyNames.next()
+                    out.appendLine("$key: ${families.optInt(key)}")
+                }
+                out.appendLine()
+                out.appendLine("Созданы отчёты:")
+                out.appendLine("asm_analysis.csv")
+                out.appendLine("protection_analysis_report.txt")
+                out.appendLine("protection_method_map.txt")
+                out.appendLine("protection_class_map.txt")
+                out.appendLine("protection_api_map.txt")
+                out.appendLine("protection_entry_points.txt")
+                out.appendLine("protection_coverage_report.txt")
+                out.appendLine()
+                out.appendLine("Ограничения:")
+                out.appendLine("Это статический анализ. Прямые invoke-инструкции не показывают достижимость или выполнение.")
+                out.appendLine("Рефлексия, bootstrap handles, динамическая генерация, DEX и native-код не анализируются полностью.")
+                val limitations = result.optJSONArray("limitations")
+                if (limitations != null) {
+                    for (i in 0 until limitations.length()) out.appendLine("• " + limitations.optString(i))
+                }
+                File(root, "protection_analysis_report.txt").writeText(out.toString())
+                finishProgress("Анализ защиты завершён")
+                setStatus("Структурный анализ и граф вызовов выполнены Rust-ядром")
+                showResult(out.toString())
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Throwable) {
-                setStatus("Ошибка восстановления проекта")
-                showResult("Не удалось создать Gradle-проект: ${e.message ?: e.javaClass.simpleName}")
+                setStatus("Ошибка Rust-анализа защиты")
+                showResult("Не удалось выполнить анализ защиты: ${e.message ?: e.javaClass.simpleName}")
             }
         }.start()
     }
