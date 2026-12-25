@@ -1527,6 +1527,20 @@ class MainActivity : Activity() {
                 val clr = result.optBoolean("clr_runtime_present", false)
                 val metadataVersion = result.optString("dotnet_metadata_version", "")
                 val moduleName = result.optString("dotnet_module_name", "")
+                val dotnetTypes = result.optJSONArray("dotnet_types")
+                val typeLines = dotnetTypes?.let { array ->
+                    (0 until minOf(array.length(), 12)).mapNotNull { index ->
+                        val item = array.optJSONObject(index) ?: return@mapNotNull null
+                        val namespace = item.optString("namespace", "")
+                        val name = item.optString("name", "")
+                        val methods = item.optJSONArray("methods")
+                        val methodNames = methods?.let { methodArray ->
+                            (0 until minOf(methodArray.length(), 8)).map { methodArray.optString(it) }
+                        } ?: emptyList()
+                        if (name.isBlank()) null else "• " + (if (namespace.isBlank()) name else "$namespace.$name") +
+                            (if (methodNames.isEmpty()) "" else " — " + methodNames.joinToString())
+                    }
+                } ?: emptyList()
                 val metadataStreams = result.optJSONArray("dotnet_metadata_streams")
                 val metadataStreamNames = metadataStreams?.let { array ->
                     (0 until array.length()).mapNotNull { index -> array.optString(index).takeIf { it.isNotBlank() } }
@@ -1543,6 +1557,8 @@ class MainActivity : Activity() {
                     Имя .NET-модуля: ${moduleName.ifBlank { "не найдено" }}
                     Версия .NET metadata: ${metadataVersion.ifBlank { "не найдена" }}
                     Потоки metadata: ${metadataStreamNames.joinToString().ifBlank { "не найдены" }}
+                    .NET-типы: ${dotnetTypes?.length() ?: 0}
+                    ${typeLines.joinToString("\\n").ifBlank { "Имена типов/методов не извлечены" }}
                     Секции: $sections
                     Библиотеки/импорты: $imports
                     Экспорты: $exports
