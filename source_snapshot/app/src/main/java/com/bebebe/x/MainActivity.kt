@@ -981,18 +981,8 @@ class MainActivity : Activity() {
                     val sentinelField = StructContext::class.java.getDeclaredField("SENTINEL_CLASS")
                     sentinelField.isAccessible = true
                     if (sentinelField.get(null) == null) {
-                        val sentinelWriter = ClassWriter(0)
-                        sentinelWriter.visit(
-                            Opcodes.V1_8,
-                            Opcodes.ACC_PUBLIC,
-                            "bebebe/internal/MissingClassSentinel",
-                            null,
-                            "java/lang/Object",
-                            null
-                        )
-                        sentinelWriter.visitEnd()
                         val sentinelClass = StructClass.create(
-                            DataInputFullStream(sentinelWriter.toByteArray()),
+                            DataInputFullStream(RustBridge.nativeSentinelClassBytes()),
                             false
                         )
                         sentinelField.set(null, sentinelClass)
@@ -1087,7 +1077,9 @@ class MainActivity : Activity() {
                         // Android не предоставляет стандартный JDK ClasspathTypeLoader
                         // (он зависит от sun.misc.URLClassPath). Загружаем целевой CLASS
                         val classBytes = classFile.readBytes()
-                        val internalName = ClassReader(classBytes).className
+                        val internalName = RustBridge.nativeClassName(classBytes).also { name ->
+                            check(!name.startsWith("ERROR:")) { name }
+                        }
                         val procyonSettings = DecompilerSettings.javaDefaults()
                         val typeLoaders = mutableListOf<com.strobel.assembler.metadata.ITypeLoader>()
                         typeLoaders.add(ArrayTypeLoader(classBytes))
