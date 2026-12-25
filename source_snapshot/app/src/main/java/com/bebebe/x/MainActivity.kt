@@ -762,53 +762,10 @@ class MainActivity : Activity() {
                                                 val className = item.getClassName()
                                                     ?: "Unknown_${System.nanoTime()}"
 
-                                                // Берём package непосредственно из Java-кода CFR.
-                                                val packageName = Regex(
-                                                    """(?m)^\s*package\s+([A-Za-z0-9_$.]+)\s*;"""
-                                                ).find(javaCode)?.groupValues?.get(1)
-
-                                                val simpleName = className
-                                                    .replace('\\', '/')
-                                                    .substringAfterLast('/')
-                                                    .substringAfterLast('.')
-                                                    .removeSuffix(".java")
-                                                    .replace(Regex("[^A-Za-z0-9_$]"), "_")
-                                                    .ifBlank { "Unknown_${System.nanoTime()}" }
-
-                                                val packagePath = packageName
-                                                    ?.split('.')
-                                                    ?.filter { it.isNotBlank() }
-                                                    ?.joinToString("/") { part ->
-                                                        part.replace(
-                                                            Regex("[^A-Za-z0-9_$]"),
-                                                            "_"
-                                                        )
-                                                    }
-                                                    ?: className
-                                                        .replace('\\', '/')
-                                                        .substringBeforeLast('/', "")
-                                                        .replace('.', '/')
-                                                        .trim('/')
-
-                                                val relativeJavaPath = listOf(
-                                                    packagePath,
-                                                    "$simpleName.java"
+                                                val outputPath = RustBridge.nativeWriteDecompilerJava(
+                                                    destination.absolutePath, "cfr", className, javaCode
                                                 )
-                                                    .filter { it.isNotBlank() }
-                                                    .joinToString("/")
-
-                                                val output = File(javaDir, relativeJavaPath)
-
-                                                check(
-                                                    output.canonicalPath.startsWith(
-                                                        javaDir.canonicalPath + File.separator
-                                                    )
-                                                ) {
-                                                    "Недопустимый путь Java-класса"
-                                                }
-
-                                                output.parentFile?.mkdirs()
-                                                output.writeText(javaCode)
+                                                check(!outputPath.startsWith("ERROR:")) { outputPath }
 
                                                 synchronized(this@MainActivity) {
                                                     decompiled++
@@ -1101,43 +1058,13 @@ class MainActivity : Activity() {
                         val javaCode = writer.toString()
 
                         if (javaCode.isNotBlank()) {
-                            val packageName = Regex(
-                                """(?m)^\s*package\s+([A-Za-z0-9_$.]+)\s*;"""
-                            ).find(javaCode)?.groupValues?.get(1)
-
-                            val fallbackPackage = classFile.parentFile
-                                ?.relativeTo(destination)
-                                ?.path
-                                ?.replace(File.separatorChar, '/')
-                                ?.replace('/', '.')
-
-                            val packagePath = (packageName ?: fallbackPackage)
-                                ?.split('.')
-                                ?.filter { it.isNotBlank() && it != "." }
-                                ?.joinToString("/") { part ->
-                                    part.replace(Regex("[^A-Za-z0-9_$]"), "_")
-                                }
-                                .orEmpty()
-
-                            val simpleName = classFile.nameWithoutExtension
-                                .replace(Regex("[^A-Za-z0-9_$]"), "_")
-                                .ifBlank { "Unknown_${index}" }
-
-                            val relativePath = listOf(
-                                packagePath,
-                                "$simpleName.java"
-                            ).filter { it.isNotBlank() }.joinToString("/")
-
-                            val output = File(procyonDir, relativePath)
-                            check(
-                                output.canonicalPath.startsWith(
-                                    procyonDir.canonicalPath + File.separator
-                                )
-                            ) {
-                                "Недопустимый путь результата Procyon"
-                            }
-                            output.parentFile?.mkdirs()
-                            output.writeText(javaCode)
+                            val outputPath = RustBridge.nativeWriteDecompilerJava(
+                                destination.absolutePath,
+                                "procyon",
+                                classFile.relativeTo(destination).path,
+                                javaCode
+                            )
+                            check(!outputPath.startsWith("ERROR:")) { outputPath }
                             procyonCount++
                         } else {
                             procyonErrors++
