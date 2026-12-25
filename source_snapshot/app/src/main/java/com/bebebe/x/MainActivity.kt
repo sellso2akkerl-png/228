@@ -1592,18 +1592,10 @@ class MainActivity : Activity() {
                 require(extracted > 0) {
                     "Не найдено поддерживаемых файлов ресурсов (изображений, JSON, XML, конфигов, шрифтов или аудио)."
                 }
-                val totalBytes = filesUnder(destination).sumOf { it.length() }
-                val report = """
-                    ИЗВЛЕЧЕНИЕ РЕСУРСОВ ЗАВЕРШЕНО · RUST CORE
-
-                    Источник: ${queryName(uri)}
-                    Извлечено файлов данных: $extracted
-                    Объём: ${totalBytes / 1024} КБ
-
-                    Rust использовал allowlist обычных ресурсов и проверку путей назначения.
-                    CLASS, DEX, JAR, APK, DLL, SO и другие исполняемые файлы не экспортируются.
-                    Защита, лицензирование и проверки целостности не обходятся.
-                """.trimIndent()
+                val report = RustBridge.nativeSummarizeResourceExtraction(destination.absolutePath, queryName(uri), extracted.toLong())
+                if (report.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
+                    error(report.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
+                }
                 File(destination, "resource_extraction_report.txt").writeText(report)
                 resourceExportDir = destination
                 setStatus("Ресурсы извлечены Rust-ядром и готовы к сохранению")
