@@ -3716,3 +3716,58 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeArchive(
         Err(_) => std::ptr::null_mut(),
     }
 }
+
+
+/// Formats the result returned by the Rust directory ZIP exporter.
+pub fn summarize_directory_export(raw_json: &str) -> Result<String, String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid directory export report: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|v| v.as_str()) {
+        return Err(error.to_owned());
+    }
+    let files = report.get("files").and_then(|v| v.as_u64())
+        .ok_or("Missing directory export file count")?;
+    let bytes = report.get("bytes").and_then(|v| v.as_u64())
+        .ok_or("Missing directory export byte count")?;
+    Ok(format!(
+        "ЭКСПОРТ ЗАВЕРШЁН · RUST CORE\\n\\nФайлов в ZIP: {files}\\nЗаписано данных: {} МБ\\n\\nАрхив сохранён.",
+        bytes / 1024 / 1024
+    ))
+}
+
+#[cfg(test)]
+mod directory_export_summary_tests {
+    use super::summarize_directory_export;
+
+    #[test]
+    fn formats_directory_export_counts() {
+        let output = summarize_directory_export(r#"{\"files\":7,\"bytes\":3145728}"#).unwrap();
+        assert!(output.contains("Файлов в ZIP: 7"));
+        assert!(output.contains("Записано данных: 3 МБ"));
+    }
+
+    #[test]
+    fn rejects_directory_export_errors_and_missing_fields() {
+        assert!(summarize_directory_export(r#"{\"error\":\"zip failed\"}"#).is_err());
+        assert!(summarize_directory_export(r#"{\"files\":7}"#).is_err());
+        assert!(summarize_directory_export("not json").is_err());
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDirectoryExport(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+    raw_json: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json)
+        .map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string())
+        .and_then(|raw| summarize_directory_export(&raw));
+    let output = result.unwrap_or_else(|error| format!("[BEBEBE_RUST_SUMMARY_ERROR] {error}"));
+    match env.new_string(output) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
