@@ -1645,8 +1645,8 @@ mod tests {
             raw_size: 0x200, raw_pointer: 0x200, characteristics: 0,
         };
         // CLR header points to the metadata root inside the same mapped section.
-        bytes[0x108..0x10c].copy_from_slice(&0x1100u32.to_le_bytes());
-        bytes[0x10c..0x110].copy_from_slice(&0x80u32.to_le_bytes());
+        bytes[0x208..0x20c].copy_from_slice(&0x1100u32.to_le_bytes());
+        bytes[0x20c..0x210].copy_from_slice(&0x80u32.to_le_bytes());
         bytes[0x300..0x304].copy_from_slice(b"BSJB");
         bytes[0x30c..0x310].copy_from_slice(&4u32.to_le_bytes());
         bytes[0x310..0x314].copy_from_slice(b"v4\0\0");
