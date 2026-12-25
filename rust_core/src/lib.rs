@@ -1504,7 +1504,7 @@ mod tests {
     #[test]
     fn decodes_modified_utf8_class_names() {
         let decoded=decode_modified_utf8(&[0xC0,0x80,0xED,0xA0,0xBD,0xED,0xB8,0x80]);
-        assert_eq!(decoded,"\\0😀");
+        assert_eq!(decoded,"\0😀");
     }
 
     #[test]
