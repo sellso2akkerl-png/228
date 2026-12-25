@@ -491,7 +491,7 @@ mod tests {
         b.extend_from_slice(&[1,0,16]);
         b.extend_from_slice(b"java/lang/Object");
         b.extend_from_slice(&[7,0,3]);
-        b.extend_from_slice(&[0,0x21,0,2,0,4,0,0,0,0,0,0]);
+        b.extend_from_slice(&[0,0x21,0,2,0,4,0,0,0,0,0,0,0,0]);
         let report = inspect_class_structure(&b).unwrap();
         assert_eq!(report.class_name, "Test");
         assert_eq!(report.super_name.as_deref(), Some("java/lang/Object"));
