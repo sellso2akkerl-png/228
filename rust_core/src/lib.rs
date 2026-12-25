@@ -107,10 +107,10 @@ pub fn inspect_archive<R: Read + Seek>(reader: R) -> Result<ArchiveReport, Strin
 
         report.entries_seen += 1;
         report.total_declared_uncompressed = report.total_declared_uncompressed.saturating_add(file.size());
-        report.class_count += usize::from(class_file);
-        report.dex_count += usize::from(dex_file);
-        report.resource_candidates += usize::from(resource);
-        report.unsafe_paths += usize::from(!safe);
+        report.class_count += if class_file { 1 } else { 0 };
+        report.dex_count += if dex_file { 1 } else { 0 };
+        report.resource_candidates += if resource { 1 } else { 0 };
+        report.unsafe_paths += if !safe { 1 } else { 0 };
 
         if report.total_declared_uncompressed > MAX_TOTAL_UNCOMPRESSED {
             return Err(format!("Declared uncompressed size exceeds {} bytes", MAX_TOTAL_UNCOMPRESSED));
