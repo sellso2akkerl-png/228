@@ -3737,6 +3737,29 @@ pub fn summarize_resource_extraction(root: &Path, source_name: &str, extracted: 
     }
     Ok(format!("ИЗВЛЕЧЕНИЕ РЕСУРСОВ ЗАВЕРШЕНО · RUST CORE\n\nИсточник: {source_name}\nИзвлечено файлов данных: {extracted}\nОбъём: {} КБ\n\nRust использовал allowlist обычных ресурсов и проверку путей назначения.\nCLASS, DEX, JAR, APK, DLL, SO и другие исполняемые файлы не экспортируются.\nЗащита, лицензирование и проверки целостности не обходятся.", total_bytes / 1024))
 }
+/// Validates the structured result from Rust archive extraction and returns its file count.
+pub fn validate_archive_extraction_result(raw_json: &str) -> Result<usize, String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid archive extraction report: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|value| value.as_str()) { return Err(error.to_owned()); }
+    let files = report.get("files").and_then(|value| value.as_u64())
+        .ok_or("Missing archive extraction file count")?;
+    let files = usize::try_from(files).map_err(|_| "Archive extraction file count is out of range")?;
+    if files == 0 { return Err("В выбранном файле не найдено записей ZIP. Проверь, что выбран исходный .jar/.apk/.zip.".to_owned()); }
+    Ok(files)
+}
+
+#[cfg(test)]
+mod archive_extraction_result_tests {
+    use super::validate_archive_extraction_result;
+    #[test] fn accepts_positive_file_count() { assert_eq!(validate_archive_extraction_result(r#"{"files":12}"#).unwrap(), 12); }
+    #[test] fn rejects_errors_missing_counts_and_empty_archives() {
+        assert!(validate_archive_extraction_result(r#"{"error":"bad zip"}"#).is_err());
+        assert!(validate_archive_extraction_result(r#"{"files":0}"#).is_err());
+        assert!(validate_archive_extraction_result(r#"{"files":"12"}"#).is_err());
+        assert!(validate_archive_extraction_result("no json").is_err());
+    }
+}
 /// Formats the result returned by the Rust directory ZIP exporter.
 pub fn summarize_directory_export(raw_json: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
@@ -3809,6 +3832,17 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeResourceExtra
             .map_err(|error| error.to_string())
             .and_then(|name| summarize_resource_extraction(Path::new(&path), &name, extracted.max(0) as u64)));
     let output = result.unwrap_or_else(|error| format!("[BEBEBE_RUST_SUMMARY_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateArchiveExtraction(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string()).and_then(|raw| validate_archive_extraction_result(&raw));
+    let output = result.map(|count| count.to_string())
+        .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
 #[cfg(target_os = "android")]
