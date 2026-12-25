@@ -27,4 +27,6 @@ object RustBridge {
     external fun nativeCompareDirectories(firstDirectory: String, secondDirectory: String, reportDirectory: String): String
 
     external fun nativeSearchDirectory(resultDirectory: String, query: String): String
+
+    external fun nativeCreateDirectoryZip(sourceDirectory: String, outputZip: String): String
 }
