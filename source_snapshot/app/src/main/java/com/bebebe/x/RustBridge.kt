@@ -39,6 +39,8 @@ object RustBridge {
 
     external fun nativeAnalyzeModuleInventory(resultDirectory: String): String
 
+    external fun nativeSummarizeModuleInventory(rawJson: String): String
+
     external fun nativeAnalyzeProtectionDirectory(resultDirectory: String): String
     external fun nativeAnalyzeDirectory(resultDirectory: String): String
 
