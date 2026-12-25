@@ -1670,6 +1670,8 @@ mod tests {
         let mut image = vec![0u8; 0x120];
         image[0x20] = (5 << 2) | 0x2; // tiny header: five IL bytes
         assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2000), Some(5));
+        image[0x21..0x26].copy_from_slice(&[0x16, 0x2A, 0x00, 0x00, 0x00]);
+        assert_eq!(read_dotnet_method_il_prefix(&image, &[section.clone()], 0x2000).as_deref(), Some("16 2A 00 00 00"));
         image[0x30..0x32].copy_from_slice(&(3u16 << 12 | 0x3).to_le_bytes());
         image[0x34..0x38].copy_from_slice(&7u32.to_le_bytes());
         assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2010), Some(7));
@@ -1716,6 +1718,7 @@ mod tests {
         assert_eq!(types[0].methods, vec!["Start"]);
         assert_eq!(types[0].method_rvas, vec![0]);
         assert_eq!(types[0].method_il_sizes, vec![None]);
+        assert_eq!(types[0].method_il_prefixes, vec![None]);
     }
 
     #[test]
@@ -2395,6 +2398,7 @@ pub struct DotNetTypeInfo {
     pub methods: Vec<String>,
     pub method_rvas: Vec<u32>,
     pub method_il_sizes: Vec<Option<u32>>,
+    pub method_il_prefixes: Vec<Option<String>>,
 }
 
 fn read_heap_index(bytes: &[u8], offset: usize, width: usize) -> Option<usize> {
@@ -2476,6 +2480,7 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections:
         let mut methods = Vec::new();
         let mut method_rvas = Vec::new();
         let mut method_il_sizes = Vec::new();
+        let mut method_il_prefixes = Vec::new();
         let first = method_start.max(1);
         let last = method_end.min(counts[6] as usize + 1);
         if first <= last {
@@ -2489,12 +2494,13 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections:
                         methods.push(method_name);
                         method_rvas.push(method_rva);
                         method_il_sizes.push(read_dotnet_method_body_size(image, sections, method_rva));
+                        method_il_prefixes.push(read_dotnet_method_il_prefix(image, sections, method_rva));
                         total_methods += 1;
                     }
                 }
             }
         }
-        parsed.push(DotNetTypeInfo { namespace, name, methods, method_rvas, method_il_sizes });
+        parsed.push(DotNetTypeInfo { namespace, name, methods, method_rvas, method_il_sizes, method_il_prefixes });
     }
     parsed
 }
@@ -2540,6 +2546,33 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, String> {
 
 /// Returns the declared IL code size from a tiny or fat CLR method header.
 /// This reads bytes only; it never executes the method.
+/// Returns a small hexadecimal prefix of a method's IL byte stream for inspection only.
+/// This is deliberately not presented as decoded instructions or source code.
+fn read_dotnet_method_il_prefix(image: &[u8], sections: &[PeSection], method_rva: u32) -> Option<String> {
+    if method_rva == 0 { return None; }
+    let offset = pe_rva_to_offset(method_rva, sections, image.len())?;
+    let first = *image.get(offset)?;
+    let (header_bytes, code_size) = match first & 0x3 {
+        0x2 => (1usize, (first >> 2) as usize),
+        0x3 => {
+            let flags_size = read_u16_le(image, offset).ok()?;
+            let dwords = (flags_size >> 12) as usize;
+            if dwords < 3 || dwords > 15 { return None; }
+            let header = dwords.checked_mul(4)?;
+            let size = read_u32_le(image, offset.checked_add(4)?).ok()? as usize;
+            if size > 1024 * 1024 { return None; }
+            (header, size)
+        }
+        _ => return None,
+    };
+    let start = offset.checked_add(header_bytes)?;
+    let end = start.checked_add(code_size)?.min(image.len());
+    if start > end { return None; }
+    let bytes = &image[start..end.min(start.saturating_add(24))];
+    if bytes.is_empty() { return None; }
+    Some(bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "))
+}
+
 fn read_dotnet_method_body_size(image: &[u8], sections: &[PeSection], method_rva: u32) -> Option<u32> {
     if method_rva == 0 { return None; }
     let offset = pe_rva_to_offset(method_rva, sections, image.len())?;
