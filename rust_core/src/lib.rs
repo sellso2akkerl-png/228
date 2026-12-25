@@ -325,6 +325,157 @@ pub fn inspect_class_strings(bytes: &[u8], class_name: &str) -> Result<ClassStri
     })
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClassMethodReference {
+    pub owner: String,
+    pub name: String,
+    pub descriptor: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClassStructureReport {
+    pub class_name: String,
+    pub super_name: Option<String>,
+    pub interfaces: Vec<String>,
+    pub method_references: Vec<ClassMethodReference>,
+    pub fields_count: u16,
+    pub methods_count: u16,
+    pub major_version: u16,
+    pub limitations: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+enum CpItem {
+    Empty,
+    Utf8(String),
+    Class(u16),
+    NameAndType(u16, u16),
+    Ref(u8, u16, u16),
+    Other,
+}
+
+fn class_u16(bytes: &[u8], pos: &mut usize) -> Result<u16, String> {
+    let v = bytes.get(*pos..pos.checked_add(2).ok_or("CLASS offset overflow")?)
+        .ok_or("Truncated CLASS structure")?;
+    *pos += 2;
+    Ok(u16::from_be_bytes([v[0], v[1]]))
+}
+
+fn cp_utf8(pool: &[CpItem], index: u16) -> Result<String, String> {
+    match pool.get(index as usize) {
+        Some(CpItem::Utf8(v)) => Ok(v.clone()),
+        _ => Err(format!("Invalid CONSTANT_Utf8 index {index}")),
+    }
+}
+
+fn cp_class_name(pool: &[CpItem], index: u16) -> Result<String, String> {
+    match pool.get(index as usize) {
+        Some(CpItem::Class(name_index)) => cp_utf8(pool, *name_index),
+        _ => Err(format!("Invalid CONSTANT_Class index {index}")),
+    }
+}
+
+/// Extracts structural class metadata and direct symbolic method references.
+/// It does not interpret bytecode control flow or prove that references execute.
+pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, String> {
+    if bytes.len() < 10 || bytes.get(0..4) != Some(&[0xCA, 0xFE, 0xBA, 0xBE]) {
+        return Err("Invalid or truncated JVM CLASS header".to_owned());
+    }
+    let major_version = u16::from_be_bytes([bytes[6], bytes[7]]);
+    let cp_count = u16::from_be_bytes([bytes[8], bytes[9]]) as usize;
+    let mut pos = 10usize;
+    let mut pool = vec![CpItem::Empty; cp_count];
+    let mut i = 1usize;
+    while i < cp_count {
+        let tag = *bytes.get(pos).ok_or("Truncated constant pool")?;
+        pos += 1;
+        let item = match tag {
+            1 => {
+                let len = class_u16(bytes, &mut pos)? as usize;
+                let end = pos.checked_add(len).ok_or("UTF8 length overflow")?;
+                let data = bytes.get(pos..end).ok_or("Truncated CONSTANT_Utf8")?;
+                pos = end;
+                CpItem::Utf8(String::from_utf8_lossy(data).into_owned())
+            }
+            7 => CpItem::Class(class_u16(bytes, &mut pos)?),
+            9 | 10 | 11 => {
+                let a = class_u16(bytes, &mut pos)?;
+                let b = class_u16(bytes, &mut pos)?;
+                CpItem::Ref(tag, a, b)
+            }
+            12 => CpItem::NameAndType(class_u16(bytes, &mut pos)?, class_u16(bytes, &mut pos)?),
+            3 | 4 => { pos = pos.checked_add(4).ok_or("Constant offset overflow")?; CpItem::Other }
+            5 | 6 => {
+                pos = pos.checked_add(8).ok_or("Constant offset overflow")?;
+                if pos > bytes.len() { return Err("Truncated wide constant".to_owned()); }
+                pool[i] = CpItem::Other;
+                i += 1;
+                CpItem::Empty
+            }
+            8 | 16 | 19 | 20 => { class_u16(bytes, &mut pos)?; CpItem::Other }
+            15 => { pos = pos.checked_add(3).ok_or("Constant offset overflow")?; CpItem::Other }
+            17 | 18 => { pos = pos.checked_add(4).ok_or("Constant offset overflow")?; CpItem::Other }
+            _ => return Err(format!("Unknown constant-pool tag {tag}")),
+        };
+        if pos > bytes.len() { return Err("Constant pool exceeds CLASS file".to_owned()); }
+        pool[i] = item;
+        i += 1;
+    }
+    let _access_flags = class_u16(bytes, &mut pos)?;
+    let this_class = class_u16(bytes, &mut pos)?;
+    let super_class = class_u16(bytes, &mut pos)?;
+    let class_name = cp_class_name(&pool, this_class)?;
+    let super_name = if super_class == 0 { None } else { Some(cp_class_name(&pool, super_class)?) };
+    let interface_count = class_u16(bytes, &mut pos)?;
+    let mut interfaces = Vec::with_capacity(interface_count as usize);
+    for _ in 0..interface_count {
+        interfaces.push(cp_class_name(&pool, class_u16(bytes, &mut pos)?)?);
+    }
+    let fields_count = class_u16(bytes, &mut pos)?;
+    let methods_count_pos = {
+        let mut p = pos;
+        for _ in 0..fields_count {
+            let _flags = class_u16(bytes, &mut p)?;
+            let _name = class_u16(bytes, &mut p)?;
+            let _desc = class_u16(bytes, &mut p)?;
+            let attrs = class_u16(bytes, &mut p)?;
+            for _ in 0..attrs {
+                let _attr_name = class_u16(bytes, &mut p)?;
+                let len = u32::from_be_bytes(bytes.get(p..p+4).ok_or("Truncated field attribute")?.try_into().unwrap()) as usize;
+                p = p.checked_add(4).and_then(|v| v.checked_add(len)).ok_or("Field attribute overflow")?;
+                if p > bytes.len() { return Err("Field attribute exceeds CLASS file".to_owned()); }
+            }
+        }
+        p
+    };
+    pos = methods_count_pos;
+    let methods_count = class_u16(bytes, &mut pos)?;
+    let mut method_references = Vec::new();
+    for item in pool.iter() {
+        if let CpItem::Ref(tag, class_index, nat_index) = item {
+            let owner = cp_class_name(&pool, *class_index)?;
+            if let Some(CpItem::NameAndType(name_index, desc_index)) = pool.get(*nat_index as usize) {
+                method_references.push(ClassMethodReference {
+                    owner,
+                    name: cp_utf8(&pool, *name_index)?,
+                    descriptor: cp_utf8(&pool, *desc_index)?,
+                    kind: match tag { 10 => "method", 11 => "interface_method", _ => "field" }.to_owned(),
+                });
+            }
+        }
+    }
+    Ok(ClassStructureReport {
+        class_name, super_name, interfaces, method_references, fields_count, methods_count,
+        major_version,
+        limitations: vec![
+            "References are read from the constant pool; this is not a bytecode call graph.".to_owned(),
+            "Dynamic invocation targets and runtime-generated calls may not be resolved.".to_owned(),
+        ],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
