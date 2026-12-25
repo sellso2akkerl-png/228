@@ -53,3 +53,14 @@ copy to Rust; the inventory is saved as
 `rust_archive_inventory.json` in the result directory. If native loading or
 inspection fails, the error is recorded and the existing Java processing
 continues. CFR, Vineflower, and Procyon remain the Java decompilers.
+
+
+The Android import path now also calls `nativeAnalyzeArchive`. Rust performs
+bounded structural parsing of JVM CLASS entries and returns a compact JSON
+summary: parsed/error counts, declared method/field totals, symbolic method
+reference totals, class major-version distribution, a capped sample of class
+names, and heuristic protection indicators. The app writes this to
+`rust_class_analysis.json`. This is separate from the Java decompiler output;
+it does not execute bytecode or claim to prove that protection mechanisms are
+active. DEX is counted in the archive inventory but is not parsed by this
+analysis.
