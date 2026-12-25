@@ -4034,9 +4034,9 @@ pub fn summarize_directory_search(raw_json: &str, query: &str) -> Result<String,
     let details = if matches.is_empty() {
         "Совпадений нет.".to_owned()
     } else {
-        matches.join("\\n")
+        matches.join("\n")
     };
-    Ok(format!("Поиск: {query}\\nНайдено: {}\\n\\n{details}", matches.len()))
+    Ok(format!("Поиск: {query}\nНайдено: {}\n\n{details}", matches.len()))
 }
 
 #[cfg(test)]
@@ -4047,11 +4047,11 @@ mod directory_search_summary_tests {
     fn formats_search_matches_and_empty_results() {
         assert_eq!(
             summarize_directory_search(r#"["src/A.java","src/B.java"]"#, "needle").unwrap(),
-            "Поиск: needle\\nНайдено: 2\\n\\nsrc/A.java\\nsrc/B.java"
+            "Поиск: needle\nНайдено: 2\n\nsrc/A.java\nsrc/B.java"
         );
         assert_eq!(
             summarize_directory_search("[]", "needle").unwrap(),
-            "Поиск: needle\\nНайдено: 0\\n\\nСовпадений нет."
+            "Поиск: needle\nНайдено: 0\n\nСовпадений нет."
         );
     }
 
