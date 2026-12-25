@@ -1551,7 +1551,7 @@ class MainActivity : Activity() {
                 }
                 val reportMessage = "$message\nОтчёт JSON сохранён: ${reportFile.absolutePath}"
                 setStatus("Анализ DLL завершён")
-                runOnUiThread { showResult(message) }
+                runOnUiThread { showResult(reportMessage) }
             } catch (error: Throwable) {
                 val message = error.message ?: error.javaClass.simpleName
                 setStatus("Ошибка анализа DLL")
