@@ -1642,7 +1642,7 @@ mod tests {
         let mut bytes = vec![0u8; 0x400];
         let section = PeSection {
             name: ".text".to_owned(), virtual_size: 0x300, virtual_address: 0x1000,
-            raw_size: 0x300, raw_pointer: 0x100, characteristics: 0,
+            raw_size: 0x200, raw_pointer: 0x200, characteristics: 0,
         };
         // CLR header points to the metadata root inside the same mapped section.
         bytes[0x108..0x10c].copy_from_slice(&0x1100u32.to_le_bytes());
