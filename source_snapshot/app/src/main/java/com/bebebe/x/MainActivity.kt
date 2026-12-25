@@ -1534,8 +1534,13 @@ class MainActivity : Activity() {
                         val namespace = item.optString("namespace", "")
                         val name = item.optString("name", "")
                         val methods = item.optJSONArray("methods")
+                        val ilSizes = item.optJSONArray("method_il_sizes")
                         val methodNames = methods?.let { methodArray ->
-                            (0 until minOf(methodArray.length(), 8)).map { methodArray.optString(it) }
+                            (0 until minOf(methodArray.length(), 8)).map { methodIndex ->
+                                val methodName = methodArray.optString(methodIndex)
+                                val ilSize = ilSizes?.opt(methodIndex)
+                                if (ilSize is Number) "$methodName [IL: $ilSize байт]" else methodName
+                            }
                         } ?: emptyList()
                         if (name.isBlank()) null else "• " + (if (namespace.isBlank()) name else "$namespace.$name") +
                             (if (methodNames.isEmpty()) "" else " — " + methodNames.joinToString())
