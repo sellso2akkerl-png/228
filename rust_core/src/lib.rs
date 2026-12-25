@@ -1015,6 +1015,45 @@ pub fn parse_pe_headers(bytes: &[u8]) -> Result<PeReport, String> {
 }
 
 
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClassEntryReport {
+    pub entry_name: String,
+    pub structure: Option<ClassStructureReport>,
+    pub error: Option<String>,
+}
+
+/// Parses CLASS metadata from a ZIP/JAR without extracting or executing entries.
+pub fn inspect_archive_classes<R: Read + Seek>(reader: R) -> Result<Vec<ClassEntryReport>, String> {
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("ZIP open failed: {e}"))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err(format!("Archive has {} entries; limit is {}", archive.len(), MAX_ENTRIES));
+    }
+    let mut results = Vec::new();
+    let mut total_read = 0u64;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| format!("ZIP entry {index}: {e}"))?;
+        if entry.is_dir() || !entry.name().to_ascii_lowercase().ends_with(".class") { continue; }
+        let entry_name = entry.name().to_owned();
+        if entry.size() > 8 * 1024 * 1024 {
+            results.push(ClassEntryReport { entry_name, structure: None, error: Some("CLASS exceeds 8 MiB inspection limit".to_owned()) });
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry.take(8 * 1024 * 1024 + 1).read_to_end(&mut bytes)
+            .map_err(|e| format!("CLASS read failed: {e}"))?;
+        total_read = total_read.saturating_add(bytes.len() as u64);
+        if total_read > MAX_TOTAL_UNCOMPRESSED {
+            return Err("CLASS inspection exceeds 512 MiB total read limit".to_owned());
+        }
+        match inspect_class_structure(&bytes) {
+            Ok(structure) => results.push(ClassEntryReport { entry_name, structure: Some(structure), error: None }),
+            Err(error) => results.push(ClassEntryReport { entry_name, structure: None, error: Some(error) }),
+        }
+    }
+    Ok(results)
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DllEntryReport {
     pub entry_name: String,
