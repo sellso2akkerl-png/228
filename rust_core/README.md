@@ -147,3 +147,13 @@ not model control-flow reachability, fully resolve bootstrap method handles,
 reflection, dynamically generated code, DEX or native instructions. Entry
 points are name-based candidates only. Direct invocation links do not prove
 that a method is reachable or executed.
+
+
+## Decompiler result comparison
+
+CFR, Vineflower and Procyon still run in their Android-compatible integrations.
+Rust now enumerates each engine's Java outputs, scores the source text using
+non-empty lines, approximate type declarations and known decompiler warning
+phrases, then writes `engine_comparison.csv` and copies the selected source
+into `decompiled_best`. This remains a heuristic quality ranking, not proof
+that the selected source is semantically correct or compilable.
