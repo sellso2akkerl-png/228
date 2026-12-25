@@ -633,6 +633,16 @@ pub fn create_recovered_project(root:&Path)->Result<serde_json::Value,String>{
     Ok(serde_json::json!({"java_files":java_count,"jars":jar_count,"assets":asset_count,"payload_files":payload_count,"report":report}))
 }
 
+
+pub fn list_directory_files(root:&Path,extension:&str)->Result<Vec<String>,String>{
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    let mut files=collect_all_files(&root,100_000)?;
+    if !extension.trim().is_empty(){
+        files.retain(|p|p.extension().and_then(|v|v.to_str()).map(|v|v.eq_ignore_ascii_case(extension)).unwrap_or(false));
+    }
+    Ok(files.into_iter().map(|p|p.strip_prefix(&root).unwrap_or(&p).to_string_lossy().replace('\\',"/")).collect())
+}
+
 pub fn search_directory_text(root:&Path, query:&str)->Result<Vec<String>,String>{
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     if query.trim().is_empty(){return Err("Search query is empty".to_owned());}
@@ -2523,6 +2533,20 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCompareDirectories(
     let b=env.get_string(&second).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
     let d=env.get_string(&report_dir).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
     let result=a.and_then(|a|b.and_then(|b|d.and_then(|d|compare_directories(Path::new(&a),Path::new(&b),Path::new(&d)))))
+        .and_then(|v|serde_json::to_string(&v).map_err(|e|e.to_string()));
+    let out=result.unwrap_or_else(|e|serde_json::json!({"error":e}).to_string());
+    match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeListFiles(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    root: jni::objects::JString, extension: jni::objects::JString
+) -> jni::sys::jstring {
+    let r=env.get_string(&root).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let e=env.get_string(&extension).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let result=r.and_then(|r|e.and_then(|e|list_directory_files(Path::new(&r),&e)))
         .and_then(|v|serde_json::to_string(&v).map_err(|e|e.to_string()));
     let out=result.unwrap_or_else(|e|serde_json::json!({"error":e}).to_string());
     match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
