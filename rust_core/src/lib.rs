@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, Write};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 pub const MAX_ENTRIES: usize = 20_000;
 pub const MAX_TOTAL_UNCOMPRESSED: u64 = 512 * 1024 * 1024;
@@ -360,7 +360,7 @@ pub fn analyze_module_inventory(root: &Path) -> Result<ModuleInventorySummary, S
     let matched_by_text_only=evidence.iter().filter(|e|e.path_matches.is_empty()&&!e.text_matches.is_empty()).count();
     let no_evidence=evidence.len().saturating_sub(matched_by_path+matched_by_text_only);
     for entry in &mut evidence {
-        entry.status=if !entry.path_matches.is_empty() {"path_name_match"} else if !entry.text_matches.is_empty() {"java_text_mention"} else {"no_static_match"}.to_owned();
+        entry.status=(if !entry.path_matches.is_empty() {"path_name_match"} else if !entry.text_matches.is_empty() {"java_text_mention"} else {"no_static_match"}).to_owned();
     }
     let summary=ModuleInventorySummary {
         json_scanned,json_oversized,json_errors,java_scanned,java_oversized,java_errors,
@@ -867,6 +867,21 @@ mod tests {
         assert_eq!(report.methods[0].code_attribute_bytes, Some(1));
         assert_eq!(report.methods[0].signature.as_deref(), Some("()Ljava/lang/Integer;"));
         assert_eq!(report.methods[0].declared_exceptions, vec!["java/lang/Exception"]);
+    }
+
+
+    #[test]
+    fn creates_module_inventory_reports_from_json_and_java() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("decompiled/example")).unwrap();
+        fs::write(root.path().join("catalog.json"), r#"{"modules":[{"name":"Aura","category":"Combat","premium":true}]}"#).unwrap();
+        fs::write(root.path().join("decompiled/example/Aura.java"), "class Aura { void run() {} }").unwrap();
+        let summary = analyze_module_inventory(root.path()).unwrap();
+        assert_eq!(summary.catalog_items, 1);
+        assert_eq!(summary.matched_by_path, 1);
+        assert!(root.path().join("module_inventory.csv").is_file());
+        assert!(root.path().join("module_inventory.html").is_file());
+        assert!(root.path().join("module_categories_report.txt").is_file());
     }
 
     #[test]
@@ -1700,6 +1715,24 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCreateResourceZip(
             .map_err(|e| e.to_string())
     })();
     let output = result.unwrap_or_else(|error| serde_json::json!({ "error": error }).to_string());
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+
+/// Runs the bounded Rust module catalog inventory and writes CSV/HTML/TXT reports.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeModuleInventory(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+    root_path: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = env.get_string(&root_path)
+        .map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string())
+        .and_then(|path| analyze_module_inventory(Path::new(&path)))
+        .and_then(|summary| serde_json::to_string(&summary).map_err(|e| e.to_string()));
+    let output = result.unwrap_or_else(|error| serde_json::json!({"error": error}).to_string());
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
 
