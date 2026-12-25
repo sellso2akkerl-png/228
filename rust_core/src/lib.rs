@@ -1672,7 +1672,7 @@ mod tests {
         assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2000), Some(2));
         image[0x21..0x26].copy_from_slice(&[0x16, 0x2A, 0x00, 0x00, 0x00]);
         assert_eq!(read_dotnet_method_il_prefix(&image, &[section.clone()], 0x2000).as_deref(), Some("16 2A"));
-        assert_eq!(decode_dotnet_il_prefix(&image, &[section.clone()], 0x2000).unwrap(), vec!["IL_0000: ldc.i4.0", "IL_0001: ret"]);
+        assert_eq!(decode_dotnet_il_prefix(&image, &[section.clone()], 0x2000, &[]).unwrap(), vec!["IL_0000: ldc.i4.0", "IL_0001: ret"]);
         image[0x30..0x32].copy_from_slice(&(3u16 << 12 | 0x3).to_le_bytes());
         image[0x34..0x38].copy_from_slice(&7u32.to_le_bytes());
         assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2010), Some(7));
@@ -2466,6 +2466,13 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections:
     let type_row = row_sizes[2];
     let method_row = row_sizes[6];
     let method_name_offset = 8;
+    // Build a bounded MethodDef RID -> name table for resolving 0x06xxxxxx IL tokens.
+    let mut method_token_names = vec![None; (counts[6] as usize).min(65_536) + 1];
+    for rid in 1..method_token_names.len() {
+        let row = offsets[6] + (rid - 1) * method_row;
+        let Some(name_idx) = read_heap_index(tables, row + method_name_offset, str_w) else { break; };
+        method_token_names[rid] = heap_string(strings, name_idx, 512).filter(|name| !name.is_empty());
+    }
     let mut parsed = Vec::new();
     let mut total_methods = 0usize;
     for i in 0..(counts[2] as usize).min(256) {
@@ -2499,7 +2506,7 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections:
                         method_rvas.push(method_rva);
                         method_il_sizes.push(read_dotnet_method_body_size(image, sections, method_rva));
                         method_il_prefixes.push(read_dotnet_method_il_prefix(image, sections, method_rva));
-                        method_il_instructions.push(read_dotnet_method_il_prefix(image, sections, method_rva).and_then(|_| decode_dotnet_il_prefix(image, sections, method_rva)));
+                        method_il_instructions.push(read_dotnet_method_il_prefix(image, sections, method_rva).and_then(|_| decode_dotnet_il_prefix(image, sections, method_rva, &method_token_names)));
                         total_methods += 1;
                     }
                 }
@@ -2603,7 +2610,7 @@ fn read_dotnet_method_body_size(image: &[u8], sections: &[PeSection], method_rva
 
 /// Decodes a bounded prefix of common ECMA-335 IL instructions. Unknown opcodes are
 /// represented as bytes and decoding stops rather than guessing their operand width.
-fn decode_dotnet_il_prefix(image: &[u8], sections: &[PeSection], method_rva: u32) -> Option<Vec<String>> {
+fn decode_dotnet_il_prefix(image: &[u8], sections: &[PeSection], method_rva: u32, method_token_names: &[Option<String>]) -> Option<Vec<String>> {
     if method_rva == 0 { return None; }
     let offset = pe_rva_to_offset(method_rva, sections, image.len())?;
     let first = *image.get(offset)?;
@@ -2638,7 +2645,7 @@ fn decode_dotnet_il_prefix(image: &[u8], sections: &[PeSection], method_rva: u32
                 0x16=>"ldc.i4.0",0x17=>"ldc.i4.1",0x18=>"ldc.i4.2",0x19=>"ldc.i4.3",0x1A=>"ldc.i4.4",0x1B=>"ldc.i4.5",0x1C=>"ldc.i4.6",0x1D=>"ldc.i4.7",0x1E=>"ldc.i4.8",
                 0x1F=>"ldc.i4.s",0x20=>"ldc.i4",0x21=>"ldc.i8",0x22=>"ldc.r4",0x23=>"ldc.r8",0x25=>"dup",0x26=>"pop",0x2A=>"ret",
                 0x2B=>"br.s",0x2C=>"brfalse.s",0x2D=>"brtrue.s",0x38=>"br",0x39=>"brfalse",0x3A=>"brtrue",0x45=>"switch",
-                0x6F=>"callvirt",0x70=>"cpobj",0x71=>"ldobj",0x72=>"ldstr",0x73=>"newobj",0x74=>"castclass",0x75=>"isinst",0x7A=>"throw",
+                0x28=>"call",0x6F=>"callvirt",0x70=>"cpobj",0x71=>"ldobj",0x72=>"ldstr",0x73=>"newobj",0x74=>"castclass",0x75=>"isinst",0x7A=>"throw",
                 0x7B=>"ldfld",0x7C=>"ldflda",0x7D=>"stfld",0x7E=>"ldsfld",0x7F=>"ldsflda",0x80=>"stsfld",0x8C=>"box",0x8D=>"newarr",0x8E=>"ldlen",0xA5=>"unbox.any",
                 0xD0=>"ldtoken",0xDC=>"endfinally",0xDD=>"leave",0xDE=>"leave.s",0xFE=>"prefix",_=>break
             };
@@ -2647,7 +2654,12 @@ fn decode_dotnet_il_prefix(image: &[u8], sections: &[PeSection], method_rva: u32
         };
         let operand_end=pc.checked_add(operand)?;
         let bytes=code.get(pc..operand_end)?;
-        let rendered=if operand==0 {String::new()} else {bytes.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("")};
+        let rendered=if operand==0 {String::new()} else if operand==4 && matches!(op,0x28|0x6F|0x72|0x73) {
+            let token=u32::from_le_bytes(bytes.try_into().ok()?);
+            let table=(token >> 24) as u8; let rid=(token & 0x00FF_FFFF) as usize;
+            if table==0x06 { method_token_names.get(rid).and_then(|v|v.as_deref()).map(|name|format!("0x{token:08X} ({name})")).unwrap_or_else(||format!("0x{token:08X}")) }
+            else { format!("0x{token:08X}") }
+        } else {bytes.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("")};
         out.push(if rendered.is_empty(){format!("IL_{at:04X}: {name}")}else{format!("IL_{at:04X}: {name} {rendered}")});
         pc=operand_end;
     }
