@@ -1462,8 +1462,11 @@ class MainActivity : Activity() {
         Thread {
             try {
                 setStatus("Rust: структурный анализ и граф прямых вызовов…")
-                val result = JSONObject(RustBridge.nativeAnalyzeProtectionDirectory(root.absolutePath))
-                if (result.has("error")) error(result.optString("error"))
+                val rawResult = RustBridge.nativeAnalyzeProtectionDirectory(root.absolutePath)
+                val validation = RustBridge.nativeValidateProtectionAnalysis(rawResult)
+                if (validation.startsWith("[BEBEBE_RUST_VALIDATION_ERROR]")) {
+                    error(validation.removePrefix("[BEBEBE_RUST_VALIDATION_ERROR]").trim())
+                }
                 val reportFile = File(root, "protection_analysis_report.txt")
                 check(reportFile.isFile) { "Rust не создал protection_analysis_report.txt" }
                 val report = readTextThroughRust(reportFile)
