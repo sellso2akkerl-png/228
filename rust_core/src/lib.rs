@@ -335,13 +335,24 @@ pub struct ClassMethodReference {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ClassMethodInfo {
+    pub name: String,
+    pub descriptor: String,
+    pub access_flags: u16,
+    pub attributes: Vec<String>,
+    pub code_attribute_bytes: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ClassStructureReport {
     pub class_name: String,
     pub super_name: Option<String>,
     pub interfaces: Vec<String>,
     pub method_references: Vec<ClassMethodReference>,
+    pub methods: Vec<ClassMethodInfo>,
     pub fields_count: u16,
     pub methods_count: u16,
+    pub class_attributes: Vec<String>,
     pub major_version: u16,
     pub limitations: Vec<String>,
 }
@@ -452,6 +463,48 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
     };
     pos = methods_count_pos;
     let methods_count = class_u16(bytes, &mut pos)?;
+    let mut methods = Vec::with_capacity(methods_count as usize);
+    for _ in 0..methods_count {
+        let access_flags = class_u16(bytes, &mut pos)?;
+        let name_index = class_u16(bytes, &mut pos)?;
+        let descriptor_index = class_u16(bytes, &mut pos)?;
+        let attribute_count = class_u16(bytes, &mut pos)?;
+        let mut attributes = Vec::with_capacity(attribute_count as usize);
+        let mut code_attribute_bytes = None;
+        for _ in 0..attribute_count {
+            let attribute_name = cp_utf8(&pool, class_u16(bytes, &mut pos)?)?;
+            let length_bytes = bytes.get(pos..pos.checked_add(4).ok_or("Method attribute offset overflow")?)
+                .ok_or("Truncated method attribute length")?;
+            let attribute_length = u32::from_be_bytes(length_bytes.try_into().map_err(|_| "Invalid method attribute length")?);
+            pos += 4;
+            let end = pos.checked_add(attribute_length as usize).ok_or("Method attribute length overflow")?;
+            if end > bytes.len() { return Err("Method attribute exceeds CLASS file".to_owned()); }
+            if attribute_name == "Code" { code_attribute_bytes = Some(attribute_length); }
+            attributes.push(attribute_name);
+            pos = end;
+        }
+        methods.push(ClassMethodInfo {
+            name: cp_utf8(&pool, name_index)?,
+            descriptor: cp_utf8(&pool, descriptor_index)?,
+            access_flags,
+            attributes,
+            code_attribute_bytes,
+        });
+    }
+    let class_attribute_count = class_u16(bytes, &mut pos)?;
+    let mut class_attributes = Vec::with_capacity(class_attribute_count as usize);
+    for _ in 0..class_attribute_count {
+        let attribute_name = cp_utf8(&pool, class_u16(bytes, &mut pos)?)?;
+        let length_bytes = bytes.get(pos..pos.checked_add(4).ok_or("Class attribute offset overflow")?)
+            .ok_or("Truncated class attribute length")?;
+        let attribute_length = u32::from_be_bytes(length_bytes.try_into().map_err(|_| "Invalid class attribute length")?);
+        pos += 4;
+        let end = pos.checked_add(attribute_length as usize).ok_or("Class attribute length overflow")?;
+        if end > bytes.len() { return Err("Class attribute exceeds CLASS file".to_owned()); }
+        class_attributes.push(attribute_name);
+        pos = end;
+    }
+    if pos != bytes.len() { return Err("Unexpected trailing bytes after CLASS attributes".to_owned()); }
     let mut method_references = Vec::new();
     for item in pool.iter() {
         if let CpItem::Ref(tag, class_index, nat_index) = item {
@@ -467,9 +520,10 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
         }
     }
     Ok(ClassStructureReport {
-        class_name, super_name, interfaces, method_references, fields_count, methods_count,
-        major_version,
+        class_name, super_name, interfaces, method_references, methods, fields_count, methods_count,
+        class_attributes, major_version,
         limitations: vec![
+            "Method names, descriptors and attribute names are structural metadata; Code bytecode is not decoded.".to_owned(),
             "References are read from the constant pool; this is not a bytecode call graph.".to_owned(),
             "Dynamic invocation targets and runtime-generated calls may not be resolved.".to_owned(),
         ],
