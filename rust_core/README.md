@@ -9,7 +9,8 @@ the Rust core is validated.
 - Read-only ZIP/JAR inventory with entry and uncompressed-size limits.
 - Archive path traversal checks.
 - Allowlist for non-executable resource candidates.
-- JVM CLASS header/version parser.
+- JVM CLASS header/version parser and bounded constant-pool string extraction.
+- DEX header validation and DEX-header inventory inside ZIP/JAR archives.
 - JSON-serializable inspection report structures.
 - Static JVM CLASS constant-pool indicator scan for reflection, dynamic loading, debugger/runtime checks, integrity/digest, crypto, native linkage, and network API strings.
 - Plain-text protection indicator report with explicit heuristic limitations.
