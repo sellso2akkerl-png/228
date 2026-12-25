@@ -25,6 +25,7 @@ pub struct ArchiveEntryInfo {
     pub is_directory: bool,
     pub is_class: bool,
     pub is_dex: bool,
+    pub is_dll: bool,
     pub is_resource_candidate: bool,
     pub safe_path: bool,
 }
@@ -41,6 +42,7 @@ pub struct ArchiveReport {
     pub entries_seen: usize,
     pub class_count: usize,
     pub dex_count: usize,
+    pub dll_count: usize,
     pub resource_candidates: usize,
     pub unsafe_paths: usize,
     pub total_declared_uncompressed: u64,
@@ -92,6 +94,7 @@ pub fn inspect_archive<R: Read + Seek>(reader: R) -> Result<ArchiveReport, Strin
         entries_seen: 0,
         class_count: 0,
         dex_count: 0,
+        dll_count: 0,
         resource_candidates: 0,
         unsafe_paths: 0,
         total_declared_uncompressed: 0,
@@ -105,12 +108,14 @@ pub fn inspect_archive<R: Read + Seek>(reader: R) -> Result<ArchiveReport, Strin
         let safe = is_safe_archive_path(&name);
         let class_file = name.to_ascii_lowercase().ends_with(".class");
         let dex_file = name.to_ascii_lowercase().ends_with(".dex");
+        let dll_file = name.to_ascii_lowercase().ends_with(".dll");
         let resource = !directory && safe && is_allowed_resource(&name);
 
         report.entries_seen += 1;
         report.total_declared_uncompressed = report.total_declared_uncompressed.saturating_add(file.size());
         report.class_count += if class_file { 1 } else { 0 };
         report.dex_count += if dex_file { 1 } else { 0 };
+        report.dll_count += if dll_file { 1 } else { 0 };
         report.resource_candidates += if resource { 1 } else { 0 };
         report.unsafe_paths += if !safe { 1 } else { 0 };
 
@@ -124,6 +129,7 @@ pub fn inspect_archive<R: Read + Seek>(reader: R) -> Result<ArchiveReport, Strin
             is_directory: directory,
             is_class: class_file,
             is_dex: dex_file,
+            is_dll: dll_file,
             is_resource_candidate: resource,
             safe_path: safe,
         });
@@ -595,4 +601,100 @@ pub fn inspect_archive_dex_headers<R: Read + Seek>(reader: R) -> Result<Vec<DexE
         }
     }
     Ok(reports)
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PeSection {
+    pub name: String,
+    pub virtual_size: u32,
+    pub virtual_address: u32,
+    pub raw_size: u32,
+    pub characteristics: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PeReport {
+    pub machine: u16,
+    pub machine_name: String,
+    pub is_64_bit: bool,
+    pub section_count: u16,
+    pub timestamp: u32,
+    pub characteristics: u16,
+    pub is_dll: bool,
+    pub subsystem: Option<u16>,
+    pub clr_runtime_present: bool,
+    pub sections: Vec<PeSection>,
+    pub warnings: Vec<String>,
+}
+
+fn read_u16_le(bytes: &[u8], offset: usize) -> Result<u16, String> {
+    let end = offset.checked_add(2).ok_or("PE offset overflow")?;
+    let slice = bytes.get(offset..end).ok_or("PE structure truncated")?;
+    Ok(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, String> {
+    let end = offset.checked_add(4).ok_or("PE offset overflow")?;
+    let slice = bytes.get(offset..end).ok_or("PE structure truncated")?;
+    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+/// Parses PE/COFF headers and section metadata. It does not execute or modify the DLL.
+pub fn parse_pe_headers(bytes: &[u8]) -> Result<PeReport, String> {
+    if bytes.get(0..2) != Some(b"MZ") { return Err("Missing MZ signature".to_owned()); }
+    let pe_offset = read_u32_le(bytes, 0x3c)? as usize;
+    let signature_end = pe_offset.checked_add(4).ok_or("PE offset overflow")?;
+    if bytes.get(pe_offset..signature_end) != Some(b"PE\\0\\0") {
+        return Err("Missing PE signature".to_owned());
+    }
+    let coff = pe_offset.checked_add(4).ok_or("PE offset overflow")?;
+    let machine = read_u16_le(bytes, coff)?;
+    let section_count = read_u16_le(bytes, coff + 2)?;
+    let timestamp = read_u32_le(bytes, coff + 4)?;
+    let optional_size = read_u16_le(bytes, coff + 16)? as usize;
+    let characteristics = read_u16_le(bytes, coff + 18)?;
+    if section_count > 96 { return Err(format!("Unreasonable PE section count: {section_count}")); }
+    let optional = coff.checked_add(20).ok_or("PE offset overflow")?;
+    let optional_end = optional.checked_add(optional_size).ok_or("PE offset overflow")?;
+    let magic = read_u16_le(bytes, optional)?;
+    let is_64_bit = match magic { 0x10b => false, 0x20b => true, _ => return Err(format!("Unsupported PE optional header magic: 0x{magic:04x}")) };
+    if optional_end > bytes.len() { return Err("PE optional header is truncated".to_owned()); }
+    let subsystem = if optional_size >= 70 { Some(read_u16_le(bytes, optional + 68)?) } else { None };
+    let number_dirs_offset = if is_64_bit { optional + 108 } else { optional + 92 };
+    let directories_offset = if is_64_bit { optional + 112 } else { optional + 96 };
+    let directory_count = if number_dirs_offset + 4 <= optional_end { read_u32_le(bytes, number_dirs_offset)? } else { 0 };
+    let clr_runtime_present = if directory_count > 14 && directories_offset + 15 * 8 <= optional_end {
+        let clr_rva = read_u32_le(bytes, directories_offset + 14 * 8)?;
+        let clr_size = read_u32_le(bytes, directories_offset + 14 * 8 + 4)?;
+        clr_rva != 0 && clr_size != 0
+    } else { false };
+
+    let section_table = optional_end;
+    let mut sections = Vec::with_capacity(section_count as usize);
+    let mut warnings = Vec::new();
+    for index in 0..section_count as usize {
+        let offset = section_table.checked_add(index.checked_mul(40).ok_or("Section offset overflow")?)
+            .ok_or("Section offset overflow")?;
+        let header = bytes.get(offset..offset + 40).ok_or("PE section table is truncated")?;
+        let name_end = header[..8].iter().position(|b| *b == 0).unwrap_or(8);
+        let name = String::from_utf8_lossy(&header[..name_end]).into_owned();
+        let virtual_size = read_u32_le(bytes, offset + 8)?;
+        let virtual_address = read_u32_le(bytes, offset + 12)?;
+        let raw_size = read_u32_le(bytes, offset + 16)?;
+        let raw_pointer = read_u32_le(bytes, offset + 20)? as usize;
+        let section_characteristics = read_u32_le(bytes, offset + 36)?;
+        if raw_size > 0 && raw_pointer.checked_add(raw_size as usize).map_or(true, |end| end > bytes.len()) {
+            warnings.push(format!("Section {name} raw data extends beyond available file bytes"));
+        }
+        sections.push(PeSection { name, virtual_size, virtual_address, raw_size, characteristics: section_characteristics });
+    }
+    let machine_name = match machine {
+        0x014c => "x86", 0x8664 => "x86_64", 0x01c0 | 0x01c4 => "ARM",
+        0xaa64 => "ARM64", 0x0200 => "IA64", _ => "Unknown",
+    }.to_owned();
+    Ok(PeReport {
+        machine, machine_name, is_64_bit, section_count, timestamp, characteristics,
+        is_dll: characteristics & 0x2000 != 0, subsystem, clr_runtime_present, sections, warnings,
+    })
 }
