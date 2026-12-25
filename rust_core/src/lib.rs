@@ -459,6 +459,81 @@ pub fn compare_directories(first: &Path, second: &Path, report_dir: &Path) -> Re
     Ok(DirectoryCompareSummary{added:added.len(),removed:removed.len(),changed:changed.len(),report})
 }
 
+
+fn copy_recovery_file(src:&Path, src_root:&Path, dest_root:&Path, total:&mut u64, count:&mut usize)->Result<(),String>{
+    let relative=src.strip_prefix(src_root).map_err(|e|e.to_string())?;
+    let name=relative.to_string_lossy().replace('\\',"/");
+    if !is_safe_archive_path(&name){return Err(format!("Unsafe recovered path: {name}"));}
+    let dest=dest_root.join(relative);
+    if let Some(parent)=dest.parent(){
+        fs::create_dir_all(parent).map_err(|e|e.to_string())?;
+        let canonical_parent=parent.canonicalize().map_err(|e|e.to_string())?;
+        let canonical_root=dest_root.canonicalize().map_err(|e|e.to_string())?;
+        if !canonical_parent.starts_with(&canonical_root){return Err("Recovered path escapes output".to_owned());}
+    }
+    let size=fs::metadata(src).map_err(|e|e.to_string())?.len();
+    *total=total.saturating_add(size);*count+=1;
+    if *count>MAX_ENTRIES||*total>MAX_TOTAL_UNCOMPRESSED{return Err("Recovered project exceeds file or size limits".to_owned());}
+    fs::copy(src,&dest).map_err(|e|format!("Copy {name}: {e}"))?;
+    Ok(())
+}
+
+pub fn create_recovered_project(root:&Path)->Result<serde_json::Value,String>{
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    if !root.is_dir(){return Err("Analysis directory does not exist".to_owned());}
+    let project=root.join("recovered_project");
+    if project.exists(){fs::remove_dir_all(&project).map_err(|e|e.to_string())?;}
+    let all=collect_all_files(&root,100_000)?;
+    let best=root.join("decompiled_best");
+    let best_files=if best.is_dir(){collect_all_files(&best,MAX_ENTRIES)?}else{Vec::new()};
+    let use_best=best_files.iter().any(|p|p.extension().and_then(|v|v.to_str()).map(|v|v.eq_ignore_ascii_case("java")).unwrap_or(false));
+    let source=if use_best{best}else{root.join("decompiled")};
+    let app=project.join("app");
+    let java_root=app.join("src/main/java");
+    let libs=app.join("libs");
+    let assets=app.join("src/main/assets");
+    for d in [&java_root,&libs,&assets]{fs::create_dir_all(d).map_err(|e|e.to_string())?;}
+    let mut total=0u64;let mut copied=0usize;let mut java_count=0usize;let mut jar_count=0usize;let mut asset_count=0usize;let mut payload_count=0usize;
+    if source.is_dir(){
+        for p in collect_all_files(&source,MAX_ENTRIES)?{
+            if p.extension().and_then(|v|v.to_str()).map(|v|v.eq_ignore_ascii_case("java")).unwrap_or(false){
+                copy_recovery_file(&p,&source,&java_root,&mut total,&mut copied)?;java_count+=1;
+            }
+        }
+    }
+    let mut jar_names=std::collections::BTreeSet::new();
+    for p in &all{
+        if p.extension().and_then(|v|v.to_str()).map(|v|v.eq_ignore_ascii_case("jar")).unwrap_or(false){
+            let name=p.file_name().ok_or("JAR filename missing")?.to_string_lossy().to_string();
+            if !jar_names.insert(name.clone()){continue;}
+            let size=fs::metadata(p).map_err(|e|e.to_string())?.len();
+            total=total.saturating_add(size);copied+=1;
+            if copied>MAX_ENTRIES||total>MAX_TOTAL_UNCOMPRESSED{return Err("Recovered project exceeds file or size limits".to_owned());}
+            fs::copy(p,libs.join(name)).map_err(|e|e.to_string())?;jar_count+=1;
+        }
+    }
+    let asset_source=root.join("assets");
+    if asset_source.is_dir(){for p in collect_all_files(&asset_source,MAX_ENTRIES)?{copy_recovery_file(&p,&asset_source,&assets,&mut total,&mut copied)?;asset_count+=1;}}
+    let payload=project.join("recovered_payload");
+    for name in ["res","lib","META-INF"]{
+        let source_dir=root.join(name);if !source_dir.is_dir(){continue;}
+        let dest=payload.join(name);fs::create_dir_all(&dest).map_err(|e|e.to_string())?;
+        for p in collect_all_files(&source_dir,MAX_ENTRIES)?{copy_recovery_file(&p,&source_dir,&dest,&mut total,&mut copied)?;payload_count+=1;}
+    }
+    fs::write(project.join("settings.gradle"),"pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }\nrootProject.name = \"RecoveredProject\"\ninclude(\":app\")\n").map_err(|e|e.to_string())?;
+    fs::write(project.join("build.gradle"),"plugins { id 'com.android.application' version '8.7.3' apply false }\n").map_err(|e|e.to_string())?;
+    fs::write(app.join("build.gradle"),"plugins { id 'com.android.application' }\nandroid { namespace 'recovered.project'; compileSdk 35; defaultConfig { applicationId 'recovered.project'; minSdk 26; targetSdk 28; versionCode 1; versionName '1.0-recovered' }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 } }\ndependencies { implementation fileTree(dir: 'libs', include: ['*.jar']) }\n").map_err(|e|e.to_string())?;
+    fs::write(app.join("src/main/AndroidManifest.xml"),"<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><application android:label=\"Recovered project\" android:allowBackup=\"false\" android:supportsRtl=\"true\"></application></manifest>\n").map_err(|e|e.to_string())?;
+    let readme=format!("# Recovered project\n\nJava source files copied: {java_count}\nJAR dependencies copied: {jar_count}\nAssets copied: {asset_count}\n\nThis is a reconstruction scaffold, not a guaranteed original project. Decompiled Java may be incomplete. Binary resources remain under recovered_payload and are not converted into editable Android resources. Original manifest, signing configuration, exact dependencies and launcher activity may not be recoverable.\n");
+    fs::write(project.join("README_RECOVERY.md"),readme).map_err(|e|e.to_string())?;
+    let workflow=project.join(".github/workflows/build-recovered.yml");
+    fs::create_dir_all(workflow.parent().unwrap()).map_err(|e|e.to_string())?;
+    fs::write(workflow,"name: Build recovered Android project\non:\n  workflow_dispatch:\n  push:\n    branches: [ main ]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v5\n        with:\n          distribution: temurin\n          java-version: '17'\n      - uses: android-actions/setup-android@v4\n      - run: sdkmanager --install \"platforms;android-35\" \"build-tools;35.0.0\"\n      - uses: gradle/actions/setup-gradle@v4\n        with:\n          gradle-version: '8.9'\n      - run: gradle assembleDebug --stacktrace\n      - uses: actions/upload-artifact@v4\n        if: always()\n        with:\n          name: recovered-build-results\n          path: app/build/outputs/apk/**\n          if-no-files-found: warn\n").map_err(|e|e.to_string())?;
+    let report=format!("GRADLE PROJECT GENERATED\n\nProject folder: recovered_project/\nJava source files copied: {java_count}\nJAR dependencies copied: {jar_count}\nAssets copied: {asset_count}\nPayload files copied: {payload_count}\n\nThe project is a reconstruction scaffold; build errors or missing dependencies may remain.\n");
+    fs::write(root.join("recovery_report.txt"),&report).map_err(|e|e.to_string())?;
+    Ok(serde_json::json!({"java_files":java_count,"jars":jar_count,"assets":asset_count,"payload_files":payload_count,"report":report}))
+}
+
 pub fn search_directory_text(root:&Path, query:&str)->Result<Vec<String>,String>{
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     if query.trim().is_empty(){return Err("Search query is empty".to_owned());}
