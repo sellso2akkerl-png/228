@@ -1462,6 +1462,24 @@ mod tests {
 
 
     #[test]
+    fn creates_recovered_gradle_project_from_decompiled_sources_and_assets() {
+        let root=tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("decompiled_best/demo")).unwrap();
+        fs::create_dir_all(root.path().join("assets")).unwrap();
+        fs::create_dir_all(root.path().join("res/values")).unwrap();
+        fs::write(root.path().join("decompiled_best/demo/Demo.java"),"package demo; class Demo {}").unwrap();
+        fs::write(root.path().join("assets/icon.png"),b"png").unwrap();
+        fs::write(root.path().join("res/values/strings.xml"),"<resources/>").unwrap();
+        fs::write(root.path().join("library.jar"),b"jar").unwrap();
+        let result=create_recovered_project(root.path()).unwrap();
+        assert_eq!(result["java_files"],1);
+        assert!(root.path().join("recovered_project/app/src/main/java/demo/Demo.java").is_file());
+        assert!(root.path().join("recovered_project/app/src/main/assets/icon.png").is_file());
+        assert!(root.path().join("recovered_project/recovered_payload/res/values/strings.xml").is_file());
+        assert!(root.path().join("recovery_report.txt").is_file());
+    }
+
+    #[test]
     fn compares_decompiler_outputs_and_selects_highest_scoring_java() {
         let root=tempfile::tempdir().unwrap();
         for dir in ["decompiled","decompiled_vineflower","decompiled_procyon"] {
