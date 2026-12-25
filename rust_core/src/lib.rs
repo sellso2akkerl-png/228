@@ -1099,7 +1099,40 @@ pub fn create_directory_zip(source_dir: &Path, output_file: &Path) -> Result<(us
 
 
 fn safe_java_identifier(value:&str)->String{
-    let cleaned:String=value.chars().map(|ch|if ch.is_ascii_alphanumeric()||ch=='_'||ch=='
+    let cleaned:String=value.chars().map(|ch|if ch.is_ascii_alphanumeric()||ch=='_'||ch=='$'{ch}else{'_'}).collect();
+    if cleaned.is_empty(){"Unknown".to_owned()}else if cleaned.chars().next().map(|v|v.is_ascii_digit()).unwrap_or(false){format!("_{cleaned}")}else{cleaned}
+}
+
+pub fn write_decompiler_java(root:&Path,engine:&str,class_name:&str,source:&str)->Result<String,String>{
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    if !root.is_dir(){return Err("Decompiler output root is not a directory".to_owned());}
+    let engine_dir=match engine{"cfr"=>"decompiled","procyon"=>"decompiled_procyon",_=>return Err("Unsupported decompiler output engine".to_owned())};
+    let base=root.join(engine_dir);fs::create_dir_all(&base).map_err(|e|e.to_string())?;
+    let package=source.lines().find_map(|line|{
+        let trimmed=line.trim();
+        trimmed.strip_prefix("package ").and_then(|v|v.strip_suffix(';')).map(str::trim).filter(|v|!v.is_empty())
+    });
+    let normalized=class_name.replace('\\',"/");
+    let file_stem=Path::new(&normalized).file_stem().and_then(|v|v.to_str()).unwrap_or("Unknown");
+    let simple=safe_java_identifier(file_stem);
+    let fallback=Path::new(&normalized).parent().map(|p|p.to_string_lossy().replace('\\',"/").replace('/','.')).unwrap_or_default();
+    let package_name=package.map(str::to_owned).unwrap_or(fallback);
+    let mut relative=PathBuf::new();
+    if !package_name.is_empty(){for part in package_name.split('.').filter(|v|!v.is_empty()){relative.push(safe_java_identifier(part));}}
+    relative.push(format!("{simple}.java"));
+    if !is_safe_archive_path(&relative.to_string_lossy().replace('\\',"/")){return Err("Unsafe Java output path".to_owned());}
+    let output=base.join(&relative);
+    let parent=output.parent().ok_or("Missing Java output parent")?;
+    fs::create_dir_all(parent).map_err(|e|e.to_string())?;
+    let canonical_parent=parent.canonicalize().map_err(|e|e.to_string())?;
+    let canonical_base=base.canonicalize().map_err(|e|e.to_string())?;
+    if !canonical_parent.starts_with(&canonical_base){return Err("Java output escapes decompiler directory".to_owned());}
+    if fs::symlink_metadata(&output).map(|m|m.file_type().is_symlink()).unwrap_or(false){return Err("Refusing to overwrite symlink Java output".to_owned());}
+    fs::write(&output,source).map_err(|e|e.to_string())?;
+    Ok(relative.to_string_lossy().replace('\\',"/"))
+}
+
+pub fn create_class_index_jar(source_dir:&Path,output_file:&Path)->Result<(usize,u64),String>{
     let root=source_dir.canonicalize().map_err(|e|e.to_string())?;
     if !root.is_dir(){return Err("CLASS index source is not a directory".to_owned());}
     let parent=output_file.parent().unwrap_or_else(||Path::new(".")).canonicalize().map_err(|e|e.to_string())?;
