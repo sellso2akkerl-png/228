@@ -3905,6 +3905,58 @@ mod directory_comparison_summary_tests {
     }
 }
 
+/// Extracts bounded CLASS graph counters from the protection-analysis response.
+pub fn summarize_protection_graph(raw_json: &str, fallback_class_count: usize) -> Result<(usize, usize), String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid protection graph result: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|value| value.as_str()) {
+        return Err(error.to_owned());
+    }
+    let Some(graph) = report.get("graph").and_then(serde_json::Value::as_object) else {
+        return Ok((0, fallback_class_count));
+    };
+    let counter = |key: &str, fallback: usize| -> Result<usize, String> {
+        match graph.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(fallback),
+            Some(value) => {
+                let number = value.as_u64()
+                    .ok_or_else(|| format!("Invalid protection graph counter: {key}"))?;
+                usize::try_from(number)
+                    .map_err(|_| format!("Protection graph counter out of range: {key}"))
+            }
+        }
+    };
+    let parsed = counter("classes_parsed", 0)?;
+    let errors = counter("classes_with_errors", fallback_class_count.saturating_sub(parsed))?;
+    Ok((parsed, errors))
+}
+
+#[cfg(test)]
+mod protection_graph_summary_tests {
+    use super::summarize_protection_graph;
+
+    #[test]
+    fn extracts_graph_counters() {
+        assert_eq!(
+            summarize_protection_graph(r#"{"graph":{"classes_parsed":8,"classes_with_errors":2}}"#, 10).unwrap(),
+            (8, 2)
+        );
+    }
+
+    #[test]
+    fn applies_existing_missing_graph_fallbacks() {
+        assert_eq!(summarize_protection_graph(r#"{"graph":{"classes_parsed":3}}"#, 7).unwrap(), (3, 4));
+        assert_eq!(summarize_protection_graph(r#"{"report":"no graph"}"#, 7).unwrap(), (0, 7));
+    }
+
+    #[test]
+    fn rejects_errors_and_malformed_counters() {
+        assert!(summarize_protection_graph(r#"{"error":"scan failed"}"#, 7).is_err());
+        assert!(summarize_protection_graph(r#"{"graph":{"classes_parsed":-1}}"#, 7).is_err());
+        assert!(summarize_protection_graph("invalid", 7).is_err());
+    }
+}
+
 /// Validates the structured result of the Rust protection-analysis pipeline.
 pub fn validate_protection_analysis_result(raw_json: &str) -> Result<(), String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
