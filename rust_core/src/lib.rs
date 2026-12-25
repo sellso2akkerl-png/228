@@ -760,6 +760,25 @@ mod tests {
     }
 
     #[test]
+    fn creates_zip_with_only_allowlisted_resources() {
+        let source = tempfile::tempdir().unwrap();
+        fs::create_dir_all(source.path().join("assets")).unwrap();
+        fs::write(source.path().join("assets/icon.png"), b"png-data").unwrap();
+        fs::write(source.path().join("classes.dex"), b"dex-data").unwrap();
+        let output = tempfile::NamedTempFile::new().unwrap();
+        let (count, bytes) = create_resource_zip(source.path(), output.path()).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(bytes, 8);
+        let file = File::open(output.path()).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        assert_eq!(archive.len(), 1);
+        let mut icon = archive.by_name("assets/icon.png").unwrap();
+        let mut content = Vec::new();
+        icon.read_to_end(&mut content).unwrap();
+        assert_eq!(content, b"png-data");
+    }
+
+    #[test]
     fn executable_extensions_are_not_resource_exports() {
         assert!(!is_allowed_resource("classes.dex"));
         assert!(!is_allowed_resource("payload.class"));
