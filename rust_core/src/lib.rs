@@ -1571,6 +1571,19 @@ mod tests {
     }
 
     #[test]
+    fn creates_procyon_class_index_with_only_class_entries(){
+        let root=tempfile::tempdir().unwrap();
+        let source=root.path().join("input");fs::create_dir_all(source.join("pkg")).unwrap();
+        fs::write(source.join("pkg/Test.class"),[0xCA,0xFE,0xBA,0xBE]).unwrap();
+        fs::write(source.join("readme.txt"),"not indexed").unwrap();
+        let output=root.path().join("index.jar");
+        let (count,bytes)=create_class_index_jar(&source,&output).unwrap();
+        assert_eq!(count,1);assert_eq!(bytes,4);
+        let mut archive=zip::ZipArchive::new(File::open(output).unwrap()).unwrap();
+        assert_eq!(archive.len(),1);assert_eq!(archive.by_index(0).unwrap().name(),"pkg/Test.class");
+    }
+
+    #[test]
     fn creates_valid_minimal_vineflower_sentinel_class() {
         let bytes=minimal_sentinel_class_bytes();
         let parsed=inspect_class_structure(&bytes).unwrap();
