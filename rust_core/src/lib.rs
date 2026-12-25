@@ -378,6 +378,8 @@ mod tests {
         assert!(report.is_64_bit);
         assert!(report.is_dll);
         assert_eq!(report.section_count, 1);
+        assert!(report.imports.is_empty());
+        assert!(report.exports.is_empty());
     }
 
     #[test]
@@ -676,7 +678,7 @@ fn pe_rva_to_offset(rva: u32, sections: &[PeSection], bytes_len: usize) -> Optio
             return (offset < bytes_len).then_some(offset);
         }
     }
-    (rva as usize < bytes_len).then_some(rva as usize)
+    ((rva as usize) < bytes_len).then_some(rva as usize)
 }
 
 fn read_c_string(bytes: &[u8], offset: usize, max_len: usize) -> Option<String> {
