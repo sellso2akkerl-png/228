@@ -3760,6 +3760,40 @@ mod archive_extraction_result_tests {
         assert!(validate_archive_extraction_result("no json").is_err());
     }
 }
+/// Validates the structured result from Rust resource extraction and returns its file count.
+pub fn validate_resource_extraction_result(raw_json: &str) -> Result<usize, String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid resource extraction report: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|value| value.as_str()) {
+        return Err(error.to_owned());
+    }
+    let files = report.get("extracted_files").and_then(|value| value.as_u64())
+        .ok_or("Missing resource extraction file count")?;
+    let files = usize::try_from(files).map_err(|_| "Resource extraction file count is out of range")?;
+    if files == 0 {
+        return Err("Не найдено поддерживаемых файлов ресурсов (изображений, JSON, XML, конфигов, шрифтов или аудио).".to_owned());
+    }
+    Ok(files)
+}
+
+#[cfg(test)]
+mod resource_extraction_result_validation_tests {
+    use super::validate_resource_extraction_result;
+
+    #[test]
+    fn accepts_positive_resource_file_count() {
+        assert_eq!(validate_resource_extraction_result(r#"{"extracted_files":7}"#).unwrap(), 7);
+    }
+
+    #[test]
+    fn rejects_errors_missing_counts_and_empty_results() {
+        assert!(validate_resource_extraction_result(r#"{"error":"bad archive"}"#).is_err());
+        assert!(validate_resource_extraction_result(r#"{"extracted_files":0}"#).is_err());
+        assert!(validate_resource_extraction_result(r#"{"extracted_files":"7"}"#).is_err());
+        assert!(validate_resource_extraction_result("not json").is_err());
+    }
+}
+
 /// Formats the result returned by the Rust directory ZIP exporter.
 pub fn summarize_directory_export(raw_json: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
@@ -3845,6 +3879,18 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateArchiveExtract
         .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateResourceExtraction(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string()).and_then(|raw| validate_resource_extraction_result(&raw));
+    let output = result.map(|count| count.to_string())
+        .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDirectoryExport(
