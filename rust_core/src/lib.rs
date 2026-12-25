@@ -1125,7 +1125,7 @@ pub fn inspect_class_strings(bytes: &[u8], class_name: &str) -> Result<ClassStri
                 let len = u16::from_be_bytes([len_bytes[0], len_bytes[1]]) as usize;
                 pos += 2;
                 let data = bytes.get(pos..pos + len).ok_or("Truncated UTF8 constant")?;
-                let decoded = String::from_utf8_lossy(data).into_owned();
+                let decoded = decode_modified_utf8(data);
                 if !decoded.is_empty() { strings.push(decoded); }
                 pos += len;
             }
@@ -1202,6 +1202,22 @@ enum CpItem {
     Ref(u8, u16, u16),
     InvokeDynamic(u16),
     Other,
+}
+
+
+fn decode_modified_utf8(bytes:&[u8])->String{
+    let mut units=Vec::<u16>::with_capacity(bytes.len());
+    let mut i=0usize;
+    while i<bytes.len(){
+        let b=bytes[i];
+        if b&0x80==0{units.push(b as u16);i+=1;}
+        else if b&0xE0==0xC0 && i+1<bytes.len() && bytes[i+1]&0xC0==0x80{
+            units.push((((b&0x1F) as u16)<<6)|((bytes[i+1]&0x3F) as u16));i+=2;
+        }else if b&0xF0==0xE0 && i+2<bytes.len() && bytes[i+1]&0xC0==0x80 && bytes[i+2]&0xC0==0x80{
+            units.push((((b&0x0F) as u16)<<12)|(((bytes[i+1]&0x3F) as u16)<<6)|((bytes[i+2]&0x3F) as u16));i+=3;
+        }else{units.push(0xFFFD);i+=1;}
+    }
+    String::from_utf16_lossy(&units)
 }
 
 fn class_u16(bytes: &[u8], pos: &mut usize) -> Result<u16, String> {
@@ -1484,6 +1500,12 @@ mod tests {
 
 
 
+
+    #[test]
+    fn decodes_modified_utf8_class_names() {
+        let decoded=decode_modified_utf8(&[0xC0,0x80,0xED,0xA0,0xBD,0xED,0xB8,0x80]);
+        assert_eq!(decoded,"\\0😀");
+    }
 
     #[test]
     fn creates_recovered_gradle_project_from_decompiled_sources_and_assets() {
