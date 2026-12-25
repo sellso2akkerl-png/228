@@ -501,7 +501,7 @@ mod tests {
 
     #[test]
     fn parses_jar_manifest_attributes_and_continuations() {
-        let manifest = parse_jar_manifest("Manifest-Version: 1.0\\r\\nMain-Class: example.Main\\r\\nLong-Value: first\\r\\n second\\r\\n\\r\\nName: ignored\\r\\n");
+        let manifest = parse_jar_manifest("Manifest-Version: 1.0\r\nMain-Class: example.Main\r\nLong-Value: first\r\n second\r\n\r\nName: ignored\r\n");
         assert_eq!(manifest.main_attributes.get("main-class").unwrap(), "example.Main");
         assert_eq!(manifest.main_attributes.get("long-value").unwrap(), "firstsecond");
         assert!(!manifest.main_attributes.contains_key("name"));
