@@ -2666,59 +2666,35 @@ class MainActivity : Activity() {
 
     private fun writeExport(uri: Uri) {
         Thread {
+            val tempZip = File(cacheDir, "bebebe_export_${System.currentTimeMillis()}.zip")
             try {
-                val root = resultDir
-                    ?: error("Нет папки с результатами")
-
-                val files = root.walkTopDown()
-                    .filter { it.isFile }
-                    .toList()
-
-                var entries = 0
-                var bytes = 0L
-
+                val root = resultDir ?: error("Нет папки с результатами")
+                setStatus("Rust: создание ZIP…")
+                val result = JSONObject(RustBridge.nativeCreateDirectoryZip(root.absolutePath, tempZip.absolutePath))
+                if (result.has("error")) error(result.optString("error"))
+                val entries = result.optInt("files")
+                val bytes = result.optLong("bytes")
                 val output = contentResolver.openOutputStream(uri)
-                    ?: error("Не удалось создать ZIP")
-
-                ZipOutputStream(BufferedOutputStream(output)).use { zip ->
-                    files.forEach { file ->
-                        val relative = file.relativeTo(root)
-                            .path
-                            .replace('\\', '/')
-
-                        zip.putNextEntry(ZipEntry(relative))
-
-                        file.inputStream().use { input ->
-                            val buffer = ByteArray(8192)
-
-                            while (true) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-
-                                zip.write(buffer, 0, count)
-                                bytes += count
-                            }
+                    ?: error("Не удалось открыть выбранное место сохранения")
+                tempZip.inputStream().use { input ->
+                    output.use { destination ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            destination.write(buffer, 0, count)
                         }
-
-                        zip.closeEntry()
-                        entries++
+                        destination.flush()
                     }
                 }
-
                 finishProgress("Экспорт завершён")
                 showResult(
-                    """
-                    ЭКСПОРТ ЗАВЕРШЁН
-
-                    Файлов в ZIP: $entries
-                    Записано данных: ${bytes / 1024 / 1024} МБ
-
-                    Архив сохранён.
-                    """.trimIndent()
+                    "ЭКСПОРТ ЗАВЕРШЁН\n\nФайлов в ZIP: $entries\nЗаписано данных: ${bytes / 1024 / 1024} МБ\n\nАрхив сохранён."
                 )
-
-            } catch (e: Exception) {
-                showResult("Ошибка экспорта: ${e.message}")
+            } catch (e: Throwable) {
+                showResult("Ошибка экспорта Rust: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                tempZip.delete()
             }
         }.start()
     }
