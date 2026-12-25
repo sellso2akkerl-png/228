@@ -3213,6 +3213,87 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeReadTextFile(
     }
 }
 
+
+/// Formats the bounded PE/.NET report for the Android UI.
+pub fn summarize_dll_report(raw_json: &str, file_name: &str) -> Result<String, String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json).map_err(|e| format!("Invalid DLL report: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|v| v.as_str()) { return Err(error.to_owned()); }
+    let string = |key: &str, fallback: &str| report.get(key).and_then(|v| v.as_str()).filter(|v| !v.is_empty()).unwrap_or(fallback);
+    let count = |key: &str| report.get(key).and_then(|v| v.as_array()).map_or(0, |v| v.len());
+    let clr = report.get("clr_runtime_present").and_then(|v| v.as_bool()).unwrap_or(false);
+    let streams = report.get("dotnet_metadata_streams").and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str()).filter(|v| !v.is_empty()).collect::<Vec<_>>().join(", "))
+        .filter(|s| !s.is_empty()).unwrap_or_else(|| "не найдены".to_owned());
+    let types = report.get("dotnet_types").and_then(|v| v.as_array());
+    let mut rendered_types = Vec::new();
+    if let Some(items) = types {
+        for item in items.iter().take(12) {
+            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if name.is_empty() { continue; }
+            let ns = item.get("namespace").and_then(|v| v.as_str()).unwrap_or("");
+            let full_name = if ns.is_empty() { name.to_owned() } else { format!("{ns}.{name}") };
+            let mut rendered_methods = Vec::new();
+            if let Some(methods) = item.get("methods").and_then(|v| v.as_array()) {
+                for (i, method) in methods.iter().take(8).enumerate() {
+                    let mut line = method.as_str().unwrap_or("").to_owned();
+                    if let Some(size) = item.get("method_il_sizes").and_then(|v| v.get(i)).and_then(|v| v.as_u64()) {
+                        line.push_str(&format!(" [IL: {size} байт]"));
+                    }
+                    if let Some(prefix) = item.get("method_il_prefixes").and_then(|v| v.get(i)).and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
+                        line.push_str(&format!(" {{bytes: {prefix}}}"));
+                    }
+                    if let Some(decoded) = item.get("method_il_instructions").and_then(|v| v.get(i)).and_then(|v| v.as_array()) {
+                        let decoded = decoded.iter().take(6).filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" | ");
+                        if !decoded.is_empty() { line.push_str(&format!(" {{IL: {decoded}}}")); }
+                    }
+                    rendered_methods.push(line);
+                }
+            }
+            rendered_types.push(format!("• {full_name}{}", if rendered_methods.is_empty() { String::new() } else { format!(" — {}", rendered_methods.join(", ")) }));
+        }
+    }
+    let types_text = if rendered_types.is_empty() { "Имена типов/методов не извлечены".to_owned() } else { rendered_types.join("\n") };
+    Ok(format!(
+        "PE / DLL АНАЛИЗ · RUST\n\nФайл: {file_name}\nАрхитектура: {}\nCLR/.NET runtime: {}\nИмя .NET-модуля: {}\nВерсия .NET metadata: {}\nПотоки metadata: {streams}\n.NET-типы: {}\n{types_text}\nСекции: {}\nБиблиотеки/импорты: {}\nЭкспорты: {}\n\nЭто статический анализ PE/.NET metadata. IL — ограниченный разбор поддерживаемых инструкций; неизвестные опкоды пропускаются. Это не исходный C#.",
+        string("machine_name", "не определена"),
+        if clr { "обнаружен" } else { "не обнаружен" },
+        string("dotnet_module_name", "не найдено"), string("dotnet_metadata_version", "не найдена"),
+        types.map_or(0, |v| v.len()), count("sections"), count("imports"), count("exports")
+    ))
+}
+
+#[cfg(test)]
+mod dll_summary_tests {
+    use super::summarize_dll_report;
+    #[test]
+    fn formats_dotnet_method_details() {
+        let json = r##"{"machine_name":"x86_64","clr_runtime_present":true,"dotnet_types":[{"namespace":"Demo","name":"Worker","methods":["Run"],"method_il_sizes":[12],"method_il_prefixes":["2A"],"method_il_instructions":[["ret"]]}],"sections":[{}]}"##;
+        let output = summarize_dll_report(json, "Demo.dll").unwrap();
+        assert!(output.contains("Demo.Worker — Run [IL: 12 байт] {bytes: 2A} {IL: ret}"));
+        assert!(output.contains("Секции: 1"));
+    }
+    #[test]
+    fn returns_structured_report_errors() {
+        assert_eq!(summarize_dll_report(r#"{"error":"bad PE"}"#, "x.dll").unwrap_err(), "bad PE");
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDllReport(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    raw_json: jni::objects::JString, file_name: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = (|| -> Result<String, String> {
+        let raw = env.get_string(&raw_json).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        let name = env.get_string(&file_name).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        summarize_dll_report(&raw, &name)
+    })();
+    let output = result.unwrap_or_else(|e| format!("[BEBEBE_RUST_SUMMARY_ERROR] {e}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+
 /// Inspects a standalone Windows PE/DLL file without loading or executing it.
 #[cfg(target_os = "android")]
 #[no_mangle]
