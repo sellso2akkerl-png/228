@@ -2700,6 +2700,34 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeInspectArchive(
 }
 
 
+/// Inspects a standalone Windows PE/DLL file without loading or executing it.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeInspectDll(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+    dll_path: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = (|| -> Result<String, String> {
+        let path = env.get_string(&dll_path)
+            .map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        let metadata = fs::metadata(&path).map_err(|e| format!("DLL file metadata: {e}"))?;
+        const MAX_DLL_BYTES: u64 = 256 * 1024 * 1024;
+        if !metadata.is_file() { return Err("Selected path is not a regular file".to_owned()); }
+        if metadata.len() > MAX_DLL_BYTES {
+            return Err(format!("DLL exceeds the 256 MiB inspection limit ({})", metadata.len()));
+        }
+        let bytes = fs::read(&path).map_err(|e| format!("DLL read failed: {e}"))?;
+        let report = parse_pe_headers(&bytes)?;
+        serde_json::to_string(&report).map_err(|e| e.to_string())
+    })();
+    let output = result.unwrap_or_else(|error| serde_json::json!({"error": error}).to_string());
+    match env.new_string(output) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 /// Extracts allowlisted non-executable resources through the Rust core.
 #[cfg(target_os = "android")]
 #[no_mangle]
