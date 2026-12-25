@@ -3794,6 +3794,37 @@ mod resource_extraction_result_validation_tests {
     }
 }
 
+/// Validates and formats the recovered-project creation result.
+pub fn summarize_recovered_project(raw_json: &str) -> Result<String, String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid recovery result: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|value| value.as_str()) {
+        return Err(error.to_owned());
+    }
+    let summary = report.get("report").and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("Missing recovered-project report")?;
+    Ok(format!("{summary}\\n\\nПроект включён в следующий экспорт ZIP."))
+}
+
+#[cfg(test)]
+mod recovered_project_summary_tests {
+    use super::summarize_recovered_project;
+
+    #[test]
+    fn formats_recovery_report() {
+        let summary = summarize_recovered_project(r#"{"report":"Проект создан"}"#).unwrap();
+        assert_eq!(summary, "Проект создан\\n\\nПроект включён в следующий экспорт ZIP.");
+    }
+
+    #[test]
+    fn rejects_errors_and_missing_report() {
+        assert!(summarize_recovered_project(r#"{"error":"copy failed"}"#).is_err());
+        assert!(summarize_recovered_project(r#"{"java_files":3}"#).is_err());
+        assert!(summarize_recovered_project("invalid").is_err());
+    }
+}
+
 /// Validates and formats the directory analysis response for the Android UI.
 pub fn summarize_directory_analysis(raw_json: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
@@ -3961,6 +3992,17 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateResourceExtrac
         .map_err(|error| error.to_string()).and_then(|raw| validate_resource_extraction_result(&raw));
     let output = result.map(|count| count.to_string())
         .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeRecoveredProject(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string()).and_then(|raw| summarize_recovered_project(&raw));
+    let output = result.unwrap_or_else(|error| format!("[BEBEBE_RUST_SUMMARY_ERROR] {error}"));
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
 
