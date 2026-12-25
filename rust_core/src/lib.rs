@@ -3294,6 +3294,51 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDllReport(
 }
 
 
+
+/// Formats resource ZIP export statistics for the Android UI.
+pub fn summarize_resource_export(raw_json: &str) -> Result<String, String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid resource export report: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|v| v.as_str()) { return Err(error.to_owned()); }
+    let files = report.get("files").and_then(|v| v.as_u64()).ok_or("Missing resource file count")?;
+    let bytes = report.get("bytes").and_then(|v| v.as_u64()).ok_or("Missing resource byte count")?;
+    Ok(format!(
+        "ЭКСПОРТ РЕСУРСОВ ЗАВЕРШЁН · RUST CORE\n\nФайлов: {files}\nОбъём исходных данных: {} КБ\nZIP сохранён. Исполняемые файлы не включались.",
+        bytes / 1024
+    ))
+}
+
+#[cfg(test)]
+mod resource_export_summary_tests {
+    use super::summarize_resource_export;
+    #[test]
+    fn formats_export_counts() {
+        let output = summarize_resource_export(r#"{"files":3,"bytes":4096}"#).unwrap();
+        assert!(output.contains("Файлов: 3"));
+        assert!(output.contains("Объём исходных данных: 4 КБ"));
+    }
+    #[test]
+    fn rejects_error_and_incomplete_reports() {
+        assert!(summarize_resource_export(r#"{"error":"zip failed"}"#).is_err());
+        assert!(summarize_resource_export(r#"{"files":3}"#).is_err());
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeResourceExport(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    raw_json: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = (|| -> Result<String, String> {
+        let raw = env.get_string(&raw_json).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        summarize_resource_export(&raw)
+    })();
+    let output = result.unwrap_or_else(|e| format!("[BEBEBE_RUST_SUMMARY_ERROR] {e}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+
 /// Inspects a standalone Windows PE/DLL file without loading or executing it.
 #[cfg(target_os = "android")]
 #[no_mangle]
