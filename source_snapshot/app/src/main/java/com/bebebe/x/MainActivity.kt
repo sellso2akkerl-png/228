@@ -2977,7 +2977,7 @@ function apply(){let n=0;for(const r of rows){const ok=(!cat.value||r.dataset.ca
             val destination = File(filesDir, "bebebe_resource_export")
             val archiveCopy = File(cacheDir, "bebebe_resources_${System.currentTimeMillis()}.zip")
             try {
-                setStatus("Поиск обычных ресурсов архива…")
+                setStatus("Извлечение обычных ресурсов через Rust…")
                 if (destination.exists()) {
                     check(destination.deleteRecursively()) { "Не удалось очистить старую папку ресурсов" }
                 }
@@ -2990,66 +2990,35 @@ function apply(){let n=0;for(const r of rows){const ok=(!cat.value||r.dataset.ca
                 }
                 require(archiveCopy.length() >= 22L) { "Файл не похож на JAR/ZIP/APK" }
 
-                val allowedExtensions = setOf(
-                    "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg",
-                    "xml", "json", "properties", "yml", "yaml", "toml",
-                    "txt", "cfg", "ini", "lang", "mcmeta",
-                    "ttf", "otf", "woff", "woff2",
-                    "ogg", "wav", "mp3"
+                val nativeResult = RustBridge.nativeExtractResources(
+                    archiveCopy.absolutePath,
+                    destination.absolutePath
                 )
-                var extracted = 0
-                var skipped = 0
-                var totalBytes = 0L
-                var totalEntries = 0
-                ZipFile(archiveCopy).use { zip ->
-                    val entries = zip.entries()
-                    while (entries.hasMoreElements()) {
-                        val entry = entries.nextElement()
-                        totalEntries++
-                        require(totalEntries <= 20000) { "Слишком много записей в архиве (лимит 20 000)" }
-                        if (entry.isDirectory) continue
-                        val safe = safePath(entry.name)
-                        val extension = safe?.substringAfterLast('/', safe)?.substringAfterLast('.', "")?.lowercase().orEmpty()
-                        if (safe == null || extension !in allowedExtensions) {
-                            skipped++
-                            continue
-                        }
-                        val output = File(destination, safe)
-                        check(output.canonicalPath.startsWith(destination.canonicalPath + File.separator)) {
-                            "Недопустимый путь в архиве"
-                        }
-                        check(output.parentFile?.let { it.mkdirs() || it.isDirectory } ?: false)
-                        zip.getInputStream(entry).use { input ->
-                            FileOutputStream(output).use { stream ->
-                                val buffer = ByteArray(8192)
-                                while (true) {
-                                    val n = input.read(buffer)
-                                    if (n < 0) break
-                                    totalBytes += n
-                                    require(totalBytes <= MAX_BYTES) { "Превышен лимит извлечения 512 МБ" }
-                                    stream.write(buffer, 0, n)
-                                }
-                            }
-                        }
-                        extracted++
-                    }
+                val resultJson = JSONObject(nativeResult)
+                if (resultJson.has("error")) {
+                    error(resultJson.optString("error", "Ошибка Rust-извлечения"))
                 }
-                require(extracted > 0) { "Не найдено поддерживаемых файлов ресурсов (изображений, JSON, XML, конфигов, шрифтов или аудио)." }
+                val extracted = resultJson.optInt("extracted_files", 0)
+                require(extracted > 0) {
+                    "Не найдено поддерживаемых файлов ресурсов (изображений, JSON, XML, конфигов, шрифтов или аудио)."
+                }
+                val totalBytes = destination.walkTopDown()
+                    .filter { it.isFile }
+                    .sumOf { it.length() }
                 val report = """
-                    ИЗВЛЕЧЕНИЕ РЕСУРСОВ ЗАВЕРШЕНО
+                    ИЗВЛЕЧЕНИЕ РЕСУРСОВ ЗАВЕРШЕНО · RUST CORE
 
                     Источник: ${queryName(uri)}
                     Извлечено файлов данных: $extracted
-                    Пропущено записей (включая исполняемый код): $skipped
                     Объём: ${totalBytes / 1024} КБ
 
-                    В ZIP попадут только выбранные типы обычных ресурсов.
-                    CLASS, DEX, JAR, APK, нативные библиотеки и другие исполняемые файлы не экспортируются.
+                    Rust использовал allowlist обычных ресурсов и проверку путей назначения.
+                    CLASS, DEX, JAR, APK, DLL, SO и другие исполняемые файлы не экспортируются.
                     Защита, лицензирование и проверки целостности не обходятся.
                 """.trimIndent()
                 File(destination, "resource_extraction_report.txt").writeText(report)
                 resourceExportDir = destination
-                setStatus("Ресурсы готовы к сохранению")
+                setStatus("Ресурсы извлечены Rust-ядром и готовы к сохранению")
                 showResult(report + "\n\nНажми «Сохранить ресурсы ZIP», чтобы создать архив.")
                 finishProgress("Извлечение ресурсов завершено")
             } catch (e: Exception) {
