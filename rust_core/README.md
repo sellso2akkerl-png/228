@@ -9,6 +9,8 @@ the Rust core is validated.
 - Read-only ZIP/JAR inventory with entry and uncompressed-size limits.
 - Archive path traversal checks.
 - Allowlist for non-executable resource candidates.
+- Rust/JNI resource extraction with path traversal checks, canonical-parent validation, a 20,000-entry cap, and a 512 MiB aggregate output limit.
+- Rust/JNI ZIP creation for exported resources; it recursively includes only allowlisted files, skips symbolic links, and applies the same entry and size limits.
 - JVM CLASS header/version parser and bounded constant-pool string extraction.
 - Archive-wide JVM CLASS structural inspection without extraction, including class/superclass names, interfaces, field and method declarations (names, descriptors, access flags), field constant-value indices, generic signatures, declared exceptions, attribute names, and Code-attribute sizes.
 - Symbolic constant-pool method/field reference inventory, explicitly distinguished from a bytecode call graph.
@@ -72,3 +74,13 @@ and parser warnings) and the main attributes from `META-INF/MANIFEST.MF`.
 Manifest reads are limited to 1 MiB. DLL inspection uses the core's per-file
 and aggregate uncompressed-size limits. This is static metadata inspection:
 it does not load DLLs, execute code, or establish whether a component is used.
+
+
+## Resource extraction and export on Android
+
+The Android resource workflow now routes both stages through the Rust JNI bridge:
+
+- `nativeExtractResources` copies only allowlisted, non-executable resources from a selected archive into the app-private export directory.
+- `nativeCreateResourceZip` builds the ZIP from that directory in Rust. The Kotlin layer only streams the finished temporary ZIP to the user-selected Storage Access Framework destination.
+
+The Rust ZIP writer skips symbolic links, rejects paths outside the canonical source directory, caps the file count at 20,000 and the aggregate uncompressed data at 512 MiB. The output contains ordinary resource files only; bytecode, native libraries, APKs and nested archives are excluded by the allowlist.
