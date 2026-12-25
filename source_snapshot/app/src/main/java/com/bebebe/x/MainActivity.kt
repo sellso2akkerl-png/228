@@ -1612,7 +1612,7 @@ class MainActivity : Activity() {
                 val raw = contentResolver.openInputStream(uri)
                     ?: error("Не удалось открыть выбранный архив")
                 raw.use { input ->
-                    FileOutputStream(archiveCopy).use { output -> input.copyTo(output) }
+                    FileOutputStream(archiveCopy).use { output -> copyBounded(input, output, MAX_BYTES) }
                 }
                 require(archiveCopy.length() >= 22L) { "Файл не похож на JAR/ZIP/APK" }
 
