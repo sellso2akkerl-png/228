@@ -1202,10 +1202,6 @@ class MainActivity : Activity() {
 
                 // Сопоставление результатов трёх декомпиляторов.
                 // Все исходные варианты сохраняются; decompiled_best содержит выбор эвристики.
-                val bestDir = File(destination, "decompiled_best")
-                if (bestDir.exists()) bestDir.deleteRecursively()
-                check(bestDir.mkdirs() || bestDir.isDirectory)
-
                 setStatus("Rust: сравнение качества результатов декомпиляторов…")
                 val comparison = JSONObject(RustBridge.nativeCompareDecompilerOutputs(destination.absolutePath))
                 if (comparison.has("error")) error(comparison.optString("error"))
@@ -1213,8 +1209,6 @@ class MainActivity : Activity() {
                 val comparisonRows = comparison.optInt("comparison_rows")
                 val javaCount = filesUnder(javaDir, "java").size
                 updateProgress("Сравнение результатов завершено", comparisonRows, comparisonRows, compareStage)
-
-                    .count { it.isFile && it.extension.equals("java", true) }
 
                 runOnUiThread {
                     exportButton.isEnabled = true
