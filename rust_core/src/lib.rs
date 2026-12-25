@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use aho_corasick::AhoCorasick;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, Write};
@@ -276,7 +276,7 @@ fn collect_files_limited(dir: &Path, extension: &str, out: &mut Vec<PathBuf>, li
 pub struct ClassGraphSummary{
     pub classes_parsed:usize,pub classes_with_errors:usize,pub methods:usize,
     pub invocation_sites:usize,pub internal_method_links:usize,pub unresolved_method_links:usize,
-    pub entry_point_candidates:usize,pub api_families:BTreeMap<String,usize>,
+    pub entry_point_candidates:usize,pub method_index_truncated:bool,pub api_families:BTreeMap<String,usize>,
 }
 
 fn csv_quote(value:&str)->String{
@@ -290,8 +290,8 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     if !root.is_dir(){return Err("Analysis directory does not exist".to_owned());}
     let mut files=Vec::new();collect_files_limited(&root,"class",&mut files,20_000)?;
-    let mut total=0u64;let mut methods_set=std::collections::BTreeSet::new();
-    let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,methods:0,invocation_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,api_families:BTreeMap::new()};
+    let mut total=0u64;let mut methods_set=HashSet::new();let mut method_index_truncated=false;
+    let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,methods:0,invocation_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,method_index_truncated:false,api_families:BTreeMap::new()};
     let mut class_lines=Vec::new();let mut entry_lines=Vec::new();
     for file in &files{
         let size=match fs::metadata(file){Ok(v)=>v.len(),Err(_)=>{summary.classes_with_errors+=1;continue;}};
@@ -307,7 +307,11 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
             csv_quote(class.super_name.as_deref().unwrap_or("")),
             csv_quote(&class.interfaces.join("|")),class.fields_count,class.methods_count));
         for method in &class.methods{
-            methods_set.insert(format!("{}#{}{}",class.class_name,method.name,method.descriptor));
+            if methods_set.len()<200_000 {
+                methods_set.insert(format!("{}#{}{}",class.class_name,method.name,method.descriptor));
+            } else {
+                method_index_truncated=true;
+            }
             if ["main","init","onInitialize","onEnable","onDisable","onCreate","premain","agentmain"].contains(&method.name.as_str()){
                 summary.entry_point_candidates+=1;
                 if entry_lines.len()<10_000{entry_lines.push(format!("{}#{}{} [name heuristic]",class.class_name,method.name,method.descriptor));}
@@ -350,8 +354,9 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
             }
         }
     }
-    let mut method_report=format!("RUST JVM METHOD INVOCATION MAP\nClasses parsed: {}\nClasses with errors: {}\nMethods: {}\nDirect invocation sites: {}\nResolved internal method links: {}\nUnresolved/external links: {}\n\n",
-        summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.invocation_sites,summary.internal_method_links,summary.unresolved_method_links);
+    summary.method_index_truncated=method_index_truncated;
+    let mut method_report=format!("RUST JVM METHOD INVOCATION MAP\nClasses parsed: {}\nClasses with errors: {}\nMethods: {}\nDirect invocation sites: {}\nResolved internal method links: {}\nUnresolved/external links: {}\nMethod index truncated at 200,000: {}\n\n",
+        summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.invocation_sites,summary.internal_method_links,summary.unresolved_method_links,summary.method_index_truncated);
     for line in &method_lines{method_report.push_str(line);method_report.push('\n');}
     let mut class_report=format!("RUST CLASS MAP\nClasses parsed: {}\n\n",summary.classes_parsed);
     for line in &class_lines{class_report.push_str(line);class_report.push('\n');}
