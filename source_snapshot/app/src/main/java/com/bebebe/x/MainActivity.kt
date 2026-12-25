@@ -1320,12 +1320,11 @@ class MainActivity : Activity() {
         Thread {
             try {
                 val raw = RustBridge.nativeSearchDirectory(root.absolutePath, query)
-                val result = org.json.JSONArray(raw)
-                val matches = (0 until result.length()).map { result.optString(it) }
-                showResult(
-                    "Поиск: $query\nНайдено: ${matches.size}\n\n" +
-                        if (matches.isEmpty()) "Совпадений нет." else matches.joinToString("\n")
-                )
+                val report = RustBridge.nativeSummarizeDirectorySearch(raw, query)
+                if (report.startsWith("[BEBEBE_RUST_SEARCH_ERROR]")) {
+                    error(report.removePrefix("[BEBEBE_RUST_SEARCH_ERROR]").trim())
+                }
+                showResult(report)
             } catch (e: Throwable) {
                 showResult("Ошибка поиска Rust: ${e.message ?: e.javaClass.simpleName}")
             }
