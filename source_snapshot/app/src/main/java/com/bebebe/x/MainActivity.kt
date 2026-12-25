@@ -565,11 +565,21 @@ class MainActivity : Activity() {
         startActivityForResult(intent, CREATE_CRASH_LOG)
     }
 
+    /** Read generated UTF-8 reports through the bounded Rust filesystem boundary. */
+    private fun readTextThroughRust(file: File): String {
+        check(file.isFile) { "Файл не найден: ${file.name}" }
+        val content = RustBridge.nativeReadTextFile(file.absolutePath)
+        check(!content.startsWith("[BEBEBE_RUST_READ_ERROR]")) {
+            content.removePrefix("[BEBEBE_RUST_READ_ERROR]").trim()
+        }
+        return content
+    }
+
     private fun writeCrashLogExport(uri: Uri) {
         Thread {
             try {
                 val file = File(filesDir, "bebebe_crash_log.txt")
-                val content = if (file.isFile) file.readText()
+                val content = if (file.isFile) readTextThroughRust(file)
                     else "Журнал аварийного завершения пока пуст."
                 contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
                     it.write(content)
@@ -1339,7 +1349,7 @@ class MainActivity : Activity() {
                     val result = JSONObject(raw)
                     if (result.has("error")) error(result.optString("error"))
                 }
-                val report = File(root, "dependency_report.txt").takeIf { it.isFile }?.readText()
+                val report = File(root, "dependency_report.txt").takeIf { it.isFile }?.let(::readTextThroughRust)
                     ?: "Отчёт зависимостей не создан."
                 setStatus("Анализ зависимостей завершён Rust-ядром")
                 showResult(report)
@@ -1422,7 +1432,7 @@ class MainActivity : Activity() {
                 val report = if (result.has("report")) {
                     result.optString("report")
                 } else {
-                    File(root, "recovery_report.txt").readText()
+                    readTextThroughRust(File(root, "recovery_report.txt"))
                 }
                 finishProgress("Gradle-проект создан")
                 setStatus("Проект создан Rust-ядром")
@@ -1448,7 +1458,7 @@ class MainActivity : Activity() {
                 if (result.has("error")) error(result.optString("error"))
                 val reportFile = File(root, "protection_analysis_report.txt")
                 check(reportFile.isFile) { "Rust не создал protection_analysis_report.txt" }
-                val report = reportFile.readText()
+                val report = readTextThroughRust(reportFile)
                 finishProgress("Анализ защиты завершён")
                 setStatus("Анализ защиты и граф вызовов выполнены Rust-ядром")
                 showResult(report)
