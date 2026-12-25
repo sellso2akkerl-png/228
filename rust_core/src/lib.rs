@@ -1134,7 +1134,7 @@ pub fn write_decompiler_java(root:&Path,engine:&str,class_name:&str,source:&str)
     let normalized=class_name.replace('\\',"/");
     let file_stem=Path::new(&normalized).file_stem().and_then(|v|v.to_str()).unwrap_or("Unknown");
     let simple=safe_java_identifier(file_stem);
-    let fallback=Path::new(&normalized).parent().map(|p|p.to_string_lossy().replace('\\',"/").replace('/','.')).unwrap_or_default();
+    let fallback=Path::new(&normalized).parent().map(|p|p.to_string_lossy().replace('\\',"/").replace('/',".")).unwrap_or_default();
     let package_name=package.map(str::to_owned).unwrap_or(fallback);
     let mut relative=PathBuf::new();
     if !package_name.is_empty(){for part in package_name.split('.').filter(|v|!v.is_empty()){relative.push(safe_java_identifier(part));}}
