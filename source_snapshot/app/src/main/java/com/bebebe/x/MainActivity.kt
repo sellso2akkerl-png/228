@@ -1830,7 +1830,20 @@ class MainActivity : Activity() {
         }
         Thread {
             try {
-                setStatus("Глубокий статический анализ CLASS…")
+                setStatus("Rust: статический анализ CLASS…")
+                val rustProtectionSummary = try {
+                    val nativeJson = JSONObject(RustBridge.nativeAnalyzeProtectionDirectory(root.absolutePath))
+                    if (nativeJson.has("error")) {
+                        "Rust-анализ недоступен: ${nativeJson.optString("error")}"
+                    } else {
+                        "Rust CLASS: ${nativeJson.optInt("classes_scanned")} разобрано, " +
+                            "${nativeJson.optInt("classes_with_parse_errors")} ошибок. " +
+                            "Отчёт: protection_rust_report.txt"
+                    }
+                } catch (nativeError: Throwable) {
+                    "Rust-анализ недоступен: ${nativeError.message ?: nativeError.javaClass.simpleName}"
+                }
+                setStatus("ASM: глубокий анализ методов и связей…")
                 val files = root.walkTopDown()
                     .filter { it.isFile && it.name != "protection_analysis_report.txt" }
                     .toList()
@@ -2401,7 +2414,8 @@ class MainActivity : Activity() {
                 File(root, "protection_entry_points.txt").writeText(entryPointReport)
                 File(root, "protection_coverage_report.txt").writeText(coverageReport)
                 setStatus("Глубокий анализ защиты завершён")
-                showResult(report + "\n\nОтчёты сохранены: protection_analysis_report.txt, protection_method_map.txt, protection_class_map.txt, protection_api_map.txt, protection_entry_points.txt и protection_coverage_report.txt")
+                showResult(report + "\n\n" + rustProtectionSummary +
+                    "\n\nОтчёты сохранены: protection_rust_report.txt, protection_analysis_report.txt, protection_method_map.txt, protection_class_map.txt, protection_api_map.txt, protection_entry_points.txt и protection_coverage_report.txt")
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Exception) {
                 setStatus("Ошибка анализа защиты")
