@@ -1711,7 +1711,7 @@ mod tests {
         tables.extend_from_slice(&0u16.to_le_bytes());
         tables.extend_from_slice(&1u16.to_le_bytes());
 
-        let types = parse_dotnet_type_rows(&tables, &strings);
+        let types = parse_dotnet_type_rows(&tables, &strings, &[], &[]);
         assert_eq!(types.len(), 1);
         assert_eq!(types[0].namespace, "Demo");
         assert_eq!(types[0].name, "Widget");
