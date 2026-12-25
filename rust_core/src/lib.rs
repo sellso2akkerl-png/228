@@ -1240,17 +1240,15 @@ mod tests {
     }
 
     #[test]
-    #[test]
-    #[test]
     fn compares_directories_and_generates_statistics_and_dependency_reports() {
         let a=tempfile::tempdir().unwrap(); let b=tempfile::tempdir().unwrap(); let out=tempfile::tempdir().unwrap();
         fs::create_dir_all(a.path().join("pkg")).unwrap(); fs::create_dir_all(b.path().join("pkg")).unwrap();
         fs::write(a.path().join("pkg/A.class"),b"old").unwrap();
         fs::write(b.path().join("pkg/A.class"),b"new").unwrap();
         fs::write(b.path().join("pkg/B.class"),b"added").unwrap();
-        fs::write(b.path().join("Sample.java"),"package demo;\\nclass Sample { void run() {} }").unwrap();
+        fs::write(b.path().join("Sample.java"),"package demo;\nclass Sample { void run() {} }").unwrap();
         let cmp=compare_directories(a.path(),b.path(),out.path()).unwrap();
-        assert_eq!(cmp.added,2); assert_eq!(cmp.changed,0);
+        assert_eq!(cmp.added,2); assert_eq!(cmp.changed,1);
         let stats=analyze_directory_reports(b.path()).unwrap();
         assert_eq!(stats.class_files,2);
         assert!(b.path().join("statistics_report.txt").is_file());
@@ -1258,6 +1256,7 @@ mod tests {
         assert_eq!(search_directory_text(b.path(),"Sample").unwrap().len(),1);
     }
 
+    #[test]
     fn creates_zip_with_only_allowlisted_resources() {
         let source = tempfile::tempdir().unwrap();
         fs::create_dir_all(source.path().join("assets")).unwrap();
@@ -2078,9 +2077,6 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeProtectionDirec
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn 
-#[cfg(target_os = "android")]
-#[no_mangle]
 pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCreateDirectoryZip(
     mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
     source: jni::objects::JString, output: jni::objects::JString
@@ -2092,7 +2088,9 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCreateDirectoryZip(
     match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
 }
 
-Java_com_bebebe_x_RustBridge_nativeAnalyzeDirectory(
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeDirectory(
     mut env: jni::JNIEnv, _receiver: jni::objects::JObject, root: jni::objects::JString
 ) -> jni::sys::jstring {
     let result = env.get_string(&root).map(|v| v.to_string_lossy().into_owned()).map_err(|e| e.to_string())
