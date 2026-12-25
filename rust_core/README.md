@@ -10,6 +10,8 @@ the Rust core is validated.
 - Archive path traversal checks.
 - Allowlist for non-executable resource candidates.
 - JVM CLASS header/version parser and bounded constant-pool string extraction.
+- Archive-wide JVM CLASS structural inspection without extraction, including class/superclass names, interfaces, field/method counts, method names and descriptors, attribute names, and Code-attribute sizes.
+- Symbolic constant-pool method/field reference inventory, explicitly distinguished from a bytecode call graph.
 - PE/COFF header and section inspection for Windows DLL files, including architecture, subsystem, DLL flag, and CLR runtime-directory presence.
 - PE import-library/function and named-export inventory, with bounded directory traversal.
 - DLL discovery and PE-header inspection inside ZIP/JAR archives.
