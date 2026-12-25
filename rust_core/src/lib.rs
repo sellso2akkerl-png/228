@@ -3718,6 +3718,25 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeArchive(
 }
 
 
+/// Formats a bounded summary of files extracted by the Rust resource extractor.
+pub fn summarize_resource_extraction(root: &Path, source_name: &str, extracted: u64) -> Result<String, String> {
+    if extracted == 0 { return Err("No supported resources were extracted".to_owned()); }
+    let mut pending = vec![root.to_path_buf()];
+    let mut total_bytes = 0u64;
+    let mut visited = 0usize;
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).map_err(|e| format!("Read resource directory: {e}"))? {
+            visited += 1;
+            if visited > 100_000 { return Err("Resource tree exceeds 100000 entries".to_owned()); }
+            let entry = entry.map_err(|e| format!("Read resource entry: {e}"))?;
+            let kind = entry.file_type().map_err(|e| format!("Inspect resource entry: {e}"))?;
+            if kind.is_symlink() { continue; }
+            if kind.is_dir() { pending.push(entry.path()); }
+            else if kind.is_file() { total_bytes = total_bytes.saturating_add(entry.metadata().map_err(|e| e.to_string())?.len()); }
+        }
+    }
+    Ok(format!("ИЗВЛЕЧЕНИЕ РЕСУРСОВ ЗАВЕРШЕНО · RUST CORE\n\nИсточник: {source_name}\nИзвлечено файлов данных: {extracted}\nОбъём: {} КБ\n\nRust использовал allowlist обычных ресурсов и проверку путей назначения.\nCLASS, DEX, JAR, APK, DLL, SO и другие исполняемые файлы не экспортируются.\nЗащита, лицензирование и проверки целостности не обходятся.", total_bytes / 1024))
+}
 /// Formats the result returned by the Rust directory ZIP exporter.
 pub fn summarize_directory_export(raw_json: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
@@ -3735,6 +3754,25 @@ pub fn summarize_directory_export(raw_json: &str) -> Result<String, String> {
     ))
 }
 
+#[cfg(test)]
+mod resource_extraction_summary_tests {
+    use super::summarize_resource_extraction;
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+    #[test]
+    fn summarizes_nested_resource_files() {
+        let root = std::env::temp_dir().join(format!("bebebe-resource-summary-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(root.join("nested")).unwrap();
+        fs::write(root.join("nested").join("image.bin"), [0u8; 2048]).unwrap();
+        let report = summarize_resource_extraction(&root, "sample.zip", 1).unwrap();
+        assert!(report.contains("Источник: sample.zip"));
+        assert!(report.contains("Объём: 2 КБ"));
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn rejects_empty_resource_extraction() {
+        assert!(summarize_resource_extraction(std::path::Path::new("."), "sample.zip", 0).is_err());
+    }
+}
 #[cfg(test)]
 mod directory_export_summary_tests {
     use super::summarize_directory_export;
@@ -3754,6 +3792,25 @@ mod directory_export_summary_tests {
     }
 }
 
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeResourceExtraction(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+    root: jni::objects::JString,
+    source_name: jni::objects::JString,
+    extracted: jni::sys::jlong,
+) -> jni::sys::jstring {
+    let result = env.get_string(&root)
+        .map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string())
+        .and_then(|path| env.get_string(&source_name)
+            .map(|value| value.to_string_lossy().into_owned())
+            .map_err(|error| error.to_string())
+            .and_then(|name| summarize_resource_extraction(Path::new(&path), &name, extracted.max(0) as u64)));
+    let output = result.unwrap_or_else(|error| format!("[BEBEBE_RUST_SUMMARY_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDirectoryExport(
