@@ -1525,6 +1525,11 @@ class MainActivity : Activity() {
                 reportFile.writeText(result.toString(2))
                 val architecture = result.optString("machine_name", "не определена")
                 val clr = result.optBoolean("clr_runtime_present", false)
+                val metadataVersion = result.optString("dotnet_metadata_version", "")
+                val metadataStreams = result.optJSONArray("dotnet_metadata_streams")
+                val metadataStreamNames = metadataStreams?.let { array ->
+                    (0 until array.length()).mapNotNull { index -> array.optString(index).takeIf { it.isNotBlank() } }
+                } ?: emptyList()
                 val sections = result.optJSONArray("sections")?.length() ?: 0
                 val imports = result.optJSONArray("imports")?.length() ?: 0
                 val exports = result.optJSONArray("exports")?.length() ?: 0
@@ -1534,6 +1539,8 @@ class MainActivity : Activity() {
                     Файл: ${queryName(uri)}
                     Архитектура: $architecture
                     CLR/.NET runtime: ${if (clr) "обнаружен" else "не обнаружен"}
+                    Версия .NET metadata: ${metadataVersion.ifBlank { "не найдена" }}
+                    Потоки metadata: ${metadataStreamNames.joinToString().ifBlank { "не найдены" }}
                     Секции: $sections
                     Библиотеки/импорты: $imports
                     Экспорты: $exports
