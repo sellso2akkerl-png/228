@@ -644,13 +644,13 @@ pub fn create_recovered_project(root:&Path)->Result<serde_json::Value,String>{
 
 
 fn decompiler_quality_score(path:&Path)->Result<i64,String>{
+    if fs::metadata(path).map_err(|e|e.to_string())?.len()>5*1024*1024{return Err("Java source exceeds 5 MiB scoring limit".to_owned());}
     let source=fs::read_to_string(path).map_err(|e|e.to_string())?;
     let non_empty=source.lines().filter(|l|!l.trim().is_empty()).count() as i64;
     let mut type_count=0i64;
     for token in source.split(|ch:char|!ch.is_ascii_alphanumeric()&&ch!='_'){
         if ["class","interface","enum","record"].contains(&token){type_count+=1;}
     }
-    if fs::metadata(path).map_err(|e|e.to_string())?.len()>5*1024*1024{return Err("Java source exceeds 5 MiB scoring limit".to_owned());}
     let lower=source.to_ascii_lowercase();
     let mut warnings=0i64;
     for term in ["decompilation failed","could not load","error decompiling","unsupported feature"]{
