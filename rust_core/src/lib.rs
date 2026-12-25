@@ -1314,3 +1314,67 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeInspectArchive(
         Err(_) => std::ptr::null_mut(),
     }
 }
+
+
+/// Produces a compact Rust-side JVM structure and protection summary for Android.
+/// The report deliberately avoids returning full constant pools or bytecode.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeArchive(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+    archive_path: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = env.get_string(&archive_path)
+        .map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string())
+        .and_then(|path| {
+            let class_reports = inspect_archive_classes(File::open(&path).map_err(|e| e.to_string())?)?;
+            let classes_total = class_reports.len();
+            let mut parsed = 0usize;
+            let mut errors = 0usize;
+            let mut methods_total = 0usize;
+            let mut fields_total = 0usize;
+            let mut references_total = 0usize;
+            let mut major_versions = std::collections::BTreeMap::<String, usize>::new();
+            let mut class_names = Vec::new();
+            for entry in &class_reports {
+                if let Some(structure) = &entry.structure {
+                    parsed += 1;
+                    methods_total += structure.methods_count as usize;
+                    fields_total += structure.fields_count as usize;
+                    references_total += structure.method_references.len();
+                    *major_versions.entry(structure.major_version.to_string()).or_insert(0) += 1;
+                    if class_names.len() < 200 {
+                        class_names.push(structure.class_name.clone());
+                    }
+                } else {
+                    errors += 1;
+                }
+            }
+            let protection = scan_archive_protection(File::open(&path).map_err(|e| e.to_string())?)?;
+            let report = serde_json::json!({
+                "classes_total": classes_total,
+                "classes_parsed": parsed,
+                "classes_with_errors": errors,
+                "methods_declared": methods_total,
+                "fields_declared": fields_total,
+                "symbolic_method_references": references_total,
+                "class_major_versions": major_versions,
+                "class_names_sample": class_names,
+                "protection_scan": protection,
+                "limitations": [
+                    "Статический анализ метаданных CLASS; байткод не исполняется.",
+                    "Символические ссылки не являются доказательством фактического вызова.",
+                    "Индикаторы защиты эвристические и не доказывают наличие или отсутствие защиты.",
+                    "DEX учитывается отдельно и здесь не разбирается."
+                ]
+            });
+            serde_json::to_string(&report).map_err(|e| e.to_string())
+        });
+    let output = result.unwrap_or_else(|error| serde_json::json!({"error": error}).to_string());
+    match env.new_string(output) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
