@@ -43,6 +43,7 @@ object RustBridge {
 
     external fun nativeAnalyzeProtectionDirectory(resultDirectory: String): String
     external fun nativeValidateProtectionAnalysis(rawJson: String): String
+    external fun nativeSummarizeProtectionGraph(rawJson: String, fallbackClassCount: Int): String
     external fun nativeAnalyzeDirectory(resultDirectory: String): String
 
     external fun nativeSummarizeDirectoryAnalysis(rawJson: String): String
