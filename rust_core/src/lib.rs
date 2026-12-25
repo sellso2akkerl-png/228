@@ -332,6 +332,151 @@ pub fn scan_class_directory_protection(root: &Path) -> Result<ProtectionScanRepo
     Ok(report)
 }
 
+
+/// Bounded, symlink-skipping file inventory used by directory analysis/export.
+fn collect_all_files(root: &Path, limit: usize) -> Result<Vec<PathBuf>, String> {
+    fn visit(dir: &Path, out: &mut Vec<PathBuf>, limit: usize) -> Result<(), String> {
+        if out.len() >= limit { return Ok(()); }
+        for item in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            if out.len() >= limit { break; }
+            let item = item.map_err(|e| e.to_string())?;
+            let kind = item.file_type().map_err(|e| e.to_string())?;
+            if kind.is_symlink() { continue; }
+            let path = item.path();
+            if kind.is_dir() { visit(&path, out, limit)?; }
+            else if kind.is_file() { out.push(path); }
+        }
+        Ok(())
+    }
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    visit(&root, &mut out, limit)?;
+    Ok(out)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DirectoryAnalysisSummary {
+    pub files: usize, pub class_files: usize, pub java_variants: usize,
+    pub best_java_files: usize, pub jars: usize, pub xml: usize, pub json: usize,
+    pub resources: usize, pub java_methods_estimate: usize, pub java_fields_estimate: usize,
+    pub packages: Vec<String>, pub total_bytes: u64, pub report: String,
+}
+
+pub fn analyze_directory_reports(root: &Path) -> Result<DirectoryAnalysisSummary, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    if !root.is_dir() { return Err("Analysis directory does not exist".to_owned()); }
+    let files = collect_all_files(&root, 100_000)?;
+    let ext = |p: &Path| p.extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
+    let count = |e: &str| files.iter().filter(|p| ext(p) == e).count();
+    let class_files = count("class");
+    let java: Vec<PathBuf> = files.iter().filter(|p| ext(p) == "java").cloned().collect();
+    let best_root = root.join("decompiled_best");
+    let best: Vec<PathBuf> = if best_root.is_dir() {
+        collect_all_files(&best_root, 100_000)?.into_iter().filter(|p| ext(p) == "java").collect()
+    } else { Vec::new() };
+    let java_files = if best_root.is_dir() { &best } else { &java };
+    let mut packages = std::collections::BTreeSet::new();
+    let mut methods = 0usize;
+    let mut fields = 0usize;
+    for path in java_files {
+        let meta = match fs::metadata(path) { Ok(v) => v, Err(_) => continue };
+        if meta.len() > 5_000_000 { continue; }
+        let source = match fs::read_to_string(path) { Ok(v) => v, Err(_) => continue };
+        for line in source.lines() {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("package ") {
+                if let Some(name) = rest.split(';').next() { packages.insert(name.trim().to_owned()); }
+            }
+            if t.contains('(') && t.contains(')') && t.contains('{') && !t.starts_with("//") && !t.starts_with('*') { methods += 1; }
+            if t.ends_with(';') && !t.contains('(') && !t.starts_with("import ") && !t.starts_with("package ") { fields += 1; }
+        }
+    }
+    let jars = count("jar");
+    let xml = count("xml");
+    let json = count("json");
+    let resource_exts = ["png","jpg","jpeg","webp","gif","bmp","webm","mp3","ogg","wav","ttf","otf","properties","txt","html","css","smali","dex","so","arsc"];
+    let resources = files.iter().filter(|p| resource_exts.contains(&ext(p).as_str())).count();
+    let total_bytes = files.iter().filter_map(|p| fs::metadata(p).ok().map(|m| m.len())).fold(0u64,u64::saturating_add);
+    let mut report = format!("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X\\n\\nВсего файлов: {}\\nCLASS-файлов: {}\\nВсего Java-вариантов от движков: {}\\nФайлов в decompiled_best: {}\\nJAR-библиотек: {}\\nПакетов Java: {}\\nМетодов (оценка): {}\\nПолей (оценка): {}\\nXML: {}\\nJSON: {}\\nДругих ресурсов: {}\\nОбщий размер: {} МБ\\n\\nПАКЕТЫ:\\n",
+        files.len(), class_files, java.len(), best.len(), jars, packages.len(), methods, fields, xml, json, resources, total_bytes/1024/1024);
+    for p in packages.iter().take(200) { report.push_str(p); report.push('\\n'); }
+    report.push_str("\\nБИБЛИОТЕКИ:\\n");
+    for p in files.iter().filter(|p| ext(p)=="jar").take(100) {
+        report.push_str(&p.strip_prefix(&root).unwrap_or(p).to_string_lossy()); report.push('\\n');
+    }
+    fs::write(root.join("statistics_report.txt"), &report).map_err(|e| e.to_string())?;
+    let mut dep = format!("АНАЛИЗ ЗАВИСИМОСТЕЙ\\n\\nCLASS-файлов: {}\\nJAR-библиотек: {}\\n\\nНАЙДЕННЫЕ JAR:\\n", class_files, jars);
+    let mut package_paths = std::collections::BTreeSet::new();
+    for p in files.iter().filter(|p| ext(p)=="jar") {
+        dep.push_str(&p.strip_prefix(&root).unwrap_or(p).to_string_lossy()); dep.push('\\n');
+    }
+    dep.push_str("\\nПАКЕТЫ:\\n");
+    for p in files.iter().filter(|p| ext(p)=="class") {
+        if let Some(parent) = p.parent().and_then(|v| v.strip_prefix(&root).ok()) {
+            package_paths.insert(parent.to_string_lossy().replace('/','.').replace('\\','.'));
+        }
+    }
+    for p in package_paths.iter().take(250) { dep.push_str(p); dep.push('\\n'); }
+    fs::write(root.join("dependency_report.txt"), dep).map_err(|e| e.to_string())?;
+    Ok(DirectoryAnalysisSummary { files:files.len(),class_files,java_variants:java.len(),best_java_files:best.len(),jars,xml,json,resources,java_methods_estimate:methods,java_fields_estimate:fields,packages:packages.into_iter().take(200).collect(),total_bytes,report })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DirectoryCompareSummary { pub added: usize, pub removed: usize, pub changed: usize, pub report: String }
+
+pub fn compare_directories(first: &Path, second: &Path, report_dir: &Path) -> Result<DirectoryCompareSummary,String> {
+    use sha2::{Digest,Sha256};
+    fn map_files(root:&Path)->Result<BTreeMap<String,PathBuf>,String>{
+        let root=root.canonicalize().map_err(|e|e.to_string())?;
+        let mut map=BTreeMap::new();
+        for p in collect_all_files(&root,100_000)? {
+            let rel=p.strip_prefix(&root).map_err(|e|e.to_string())?.to_string_lossy().replace('\\',"/");
+            if !is_safe_archive_path(&rel) { continue; }
+            map.insert(rel,p);
+        }
+        Ok(map)
+    }
+    fn digest(path:&Path)->Result<[u8;32],String>{
+        let mut h=Sha256::new(); let mut f=File::open(path).map_err(|e|e.to_string())?;
+        let mut buf=[0u8;65536];
+        loop { let n=f.read(&mut buf).map_err(|e|e.to_string())?; if n==0{break;} h.update(&buf[..n]); }
+        Ok(h.finalize().into())
+    }
+    let a=map_files(first)?; let b=map_files(second)?;
+    let added:Vec<_>=b.keys().filter(|k|!a.contains_key(*k)).cloned().collect();
+    let removed:Vec<_>=a.keys().filter(|k|!b.contains_key(*k)).cloned().collect();
+    let mut changed=Vec::new();
+    for (name,pa) in &a { if let Some(pb)=b.get(name) {
+        let ma=fs::metadata(pa).map_err(|e|e.to_string())?; let mb=fs::metadata(pb).map_err(|e|e.to_string())?;
+        if ma.len()!=mb.len() || digest(pa)?!=digest(pb)? { changed.push(name.clone()); }
+    }}
+    let mut report=format!("СРАВНЕНИЕ АРХИВОВ\\n\\nДобавлено: {}\\nУдалено: {}\\nИзменено: {}\\n\\nДОБАВЛЕННЫЕ ФАЙЛЫ:\\n",added.len(),removed.len(),changed.len());
+    for x in added.iter().take(200){report.push_str(&format!("+ {x}\\n"));}
+    report.push_str("\\nУДАЛЁННЫЕ ФАЙЛЫ:\\n"); for x in removed.iter().take(200){report.push_str(&format!("- {x}\\n"));}
+    report.push_str("\\nИЗМЕНЁННЫЕ ФАЙЛЫ:\\n"); for x in changed.iter().take(200){report.push_str(&format!("* {x}\\n"));}
+    fs::create_dir_all(report_dir).map_err(|e|e.to_string())?;
+    fs::write(report_dir.join("compare_report.txt"),&report).map_err(|e|e.to_string())?;
+    Ok(DirectoryCompareSummary{added:added.len(),removed:removed.len(),changed:changed.len(),report})
+}
+
+pub fn search_directory_text(root:&Path, query:&str)->Result<Vec<String>,String>{
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    if query.trim().is_empty(){return Err("Search query is empty".to_owned());}
+    let q=query.to_lowercase(); let mut out=Vec::new();
+    for p in collect_all_files(&root,100_000)? {
+        if out.len()>=200 { break; }
+        let meta=match fs::metadata(&p){Ok(v)=>v,Err(_)=>continue};
+        if meta.len()>2_000_000 {continue;}
+        if let Ok(data)=fs::read(&p) {
+            if String::from_utf8_lossy(&data).to_lowercase().contains(&q) {
+                out.push(p.strip_prefix(&root).unwrap_or(&p).to_string_lossy().into_owned());
+            }
+        }
+    }
+    Ok(out)
+}
+
+
 fn write_inventory_outputs(root: &Path, summary: &ModuleInventorySummary) -> Result<(), String> {
     let csv_path = root.join("module_inventory.csv");
     let mut csv_file = File::create(csv_path).map_err(|e| e.to_string())?;
