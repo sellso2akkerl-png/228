@@ -557,3 +557,42 @@ pub fn parse_dex_header(bytes: &[u8]) -> Result<DexHeader, String> {
         data_size: read_u32(104),
     })
 }
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DexEntryReport {
+    pub entry_name: String,
+    pub header: Option<DexHeader>,
+    pub error: Option<String>,
+}
+
+/// Inspects DEX headers embedded in a ZIP/JAR without executing or modifying them.
+pub fn inspect_archive_dex_headers<R: Read + Seek>(reader: R) -> Result<Vec<DexEntryReport>, String> {
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("ZIP open failed: {e}"))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err(format!("Archive has {} entries; limit is {}", archive.len(), MAX_ENTRIES));
+    }
+    let mut reports = Vec::new();
+    let mut total_read = 0u64;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| format!("ZIP entry {index}: {e}"))?;
+        if entry.is_dir() || !entry.name().to_ascii_lowercase().ends_with(".dex") { continue; }
+        let entry_name = entry.name().to_owned();
+        if entry.size() > 128 * 1024 * 1024 {
+            reports.push(DexEntryReport { entry_name, header: None, error: Some("DEX entry exceeds 128 MiB inspection limit".to_owned()) });
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
+        entry.take(128 * 1024 * 1024 + 1).read_to_end(&mut bytes)
+            .map_err(|e| format!("DEX read failed: {e}"))?;
+        total_read = total_read.saturating_add(bytes.len() as u64);
+        if total_read > MAX_TOTAL_UNCOMPRESSED {
+            return Err("DEX header scan exceeds 512 MiB read limit".to_owned());
+        }
+        match parse_dex_header(&bytes) {
+            Ok(header) => reports.push(DexEntryReport { entry_name, header: Some(header), error: None }),
+            Err(error) => reports.push(DexEntryReport { entry_name, header: None, error: Some(error) }),
+        }
+    }
+    Ok(reports)
+}
