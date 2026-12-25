@@ -64,6 +64,8 @@ object RustBridge {
 
     external fun nativeCreateRecoveredProject(resultDirectory: String): String
 
+    external fun nativeSummarizeRecoveredProject(rawJson: String): String
+
     external fun nativeSentinelClassBytes(): ByteArray
 
     external fun nativeClassName(classBytes: ByteArray): String
