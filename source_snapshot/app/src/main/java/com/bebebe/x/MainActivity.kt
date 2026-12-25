@@ -1437,16 +1437,14 @@ class MainActivity : Activity() {
         Thread {
             try {
                 setStatus("Rust: создание восстановленного Gradle-проекта…")
-                val result = JSONObject(RustBridge.nativeCreateRecoveredProject(root.absolutePath))
-                if (result.has("error")) error(result.optString("error"))
-                val report = if (result.has("report")) {
-                    result.optString("report")
-                } else {
-                    readTextThroughRust(File(root, "recovery_report.txt"))
+                val rawResult = RustBridge.nativeCreateRecoveredProject(root.absolutePath)
+                val report = RustBridge.nativeSummarizeRecoveredProject(rawResult)
+                if (report.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
+                    error(report.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
                 }
                 finishProgress("Gradle-проект создан")
                 setStatus("Проект создан Rust-ядром")
-                showResult(report + "\n\nПроект включён в следующий экспорт ZIP.")
+                showResult(report)
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Throwable) {
                 setStatus("Ошибка восстановления проекта")
