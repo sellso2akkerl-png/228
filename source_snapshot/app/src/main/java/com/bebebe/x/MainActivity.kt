@@ -1400,6 +1400,33 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun createRecoveredProject() {
+        val root = resultDir
+        if (root == null || !root.isDirectory) {
+            showResult("Сначала обработай архив.")
+            return
+        }
+        Thread {
+            try {
+                setStatus("Rust: создание восстановленного Gradle-проекта…")
+                val result = JSONObject(RustBridge.nativeCreateRecoveredProject(root.absolutePath))
+                if (result.has("error")) error(result.optString("error"))
+                val report = if (result.has("report")) {
+                    result.optString("report")
+                } else {
+                    File(root, "recovery_report.txt").readText()
+                }
+                finishProgress("Gradle-проект создан")
+                setStatus("Проект создан Rust-ядром")
+                showResult(report + "\n\nПроект включён в следующий экспорт ZIP.")
+                runOnUiThread { exportButton.isEnabled = true }
+            } catch (e: Throwable) {
+                setStatus("Ошибка восстановления проекта")
+                showResult("Не удалось создать Gradle-проект: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }.start()
+    }
+
     private fun analyzeProtection() {
         val root = resultDir
         if (root == null || !root.isDirectory) {
