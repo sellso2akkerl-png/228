@@ -594,6 +594,18 @@ class MainActivity : Activity() {
         return uri.lastPathSegment ?: "archive"
     }
 
+    private fun copyBounded(input: java.io.InputStream, output: java.io.OutputStream, limit: Long) {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count.toLong()
+            require(total <= limit) { "Размер исходного архива превышает лимит ${limit / 1024 / 1024} МБ" }
+            output.write(buffer, 0, count)
+        }
+    }
+
     private fun extractArchive(
         uri: Uri,
         destination: File,
@@ -608,7 +620,7 @@ class MainActivity : Activity() {
             val raw = contentResolver.openInputStream(uri)
                 ?: error("Не удалось открыть выбранный файл")
             raw.use { input ->
-                FileOutputStream(archiveCopy).use { output -> input.copyTo(output) }
+                FileOutputStream(archiveCopy).use { output -> copyBounded(input, output, MAX_BYTES) }
             }
             require(archiveCopy.length() >= 22L) { "Файл слишком мал или не является ZIP/JAR/APK" }
 
