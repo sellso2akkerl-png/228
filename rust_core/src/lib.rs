@@ -874,8 +874,8 @@ mod tests {
     fn creates_module_inventory_reports_from_json_and_java() {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("decompiled/example")).unwrap();
-        fs::write(root.path().join("catalog.json"), r#"{"modules":[{"name":"Aura","category":"Combat","premium":true}]}"#).unwrap();
-        fs::write(root.path().join("decompiled/example/Aura.java"), "class Aura { void run() {} }").unwrap();
+        fs::write(root.path().join("catalog.json"), r#"{"modules":[{"name":"AuraModule","category":"Combat","premium":true}]}"#).unwrap();
+        fs::write(root.path().join("decompiled/example/AuraModule.java"), "class AuraModule { void run() {} }").unwrap();
         let summary = analyze_module_inventory(root.path()).unwrap();
         assert_eq!(summary.catalog_items, 1);
         assert_eq!(summary.matched_by_path, 1);
