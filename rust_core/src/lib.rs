@@ -554,6 +554,27 @@ mod tests {
     }
 
     #[test]
+    fn parses_method_signatures_and_attribute_metadata() {
+        let mut b = vec![0xCA,0xFE,0xBA,0xBE,0,0,0,61,0,8];
+        b.extend_from_slice(&[1,0,4,b'T',b'e',b's',b't']);
+        b.extend_from_slice(&[7,0,1]);
+        b.extend_from_slice(&[1,0,16]);
+        b.extend_from_slice(b"java/lang/Object");
+        b.extend_from_slice(&[7,0,3]);
+        b.extend_from_slice(&[1,0,3,b'r',b'u',b'n']);
+        b.extend_from_slice(&[1,0,3,b'(',b')',b'V']);
+        b.extend_from_slice(&[1,0,4,b'C',b'o',b'd',b'e']);
+        b.extend_from_slice(&[0,0x21,0,2,0,4,0,0,0,0,0,1]);
+        b.extend_from_slice(&[0,1,0,5,0,6,0,1,0,7,0,0,0,1,0xB1,0,0]);
+        let report = inspect_class_structure(&b).unwrap();
+        assert_eq!(report.methods.len(), 1);
+        assert_eq!(report.methods[0].name, "run");
+        assert_eq!(report.methods[0].descriptor, "()V");
+        assert_eq!(report.methods[0].attributes, vec!["Code"]);
+        assert_eq!(report.methods[0].code_attribute_bytes, Some(1));
+    }
+
+    #[test]
     fn parses_jar_manifest_attributes_and_continuations() {
         let manifest = parse_jar_manifest("Manifest-Version: 1.0\r\nMain-Class: example.Main\r\nLong-Value: first\r\n second\r\n\r\nName: ignored\r\n");
         assert_eq!(manifest.main_attributes.get("main-class").unwrap(), "example.Main");
