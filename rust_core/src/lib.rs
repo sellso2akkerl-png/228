@@ -1312,6 +1312,21 @@ mod tests {
     }
 
     #[test]
+    fn extracts_safe_archive_entries_and_skips_traversal() {
+        let mut writer=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options=zip::write::SimpleFileOptions::default();
+        writer.start_file("nested/value.txt",options).unwrap();
+        writer.write_all(b"safe").unwrap();
+        writer.start_file("../outside.txt",options).unwrap();
+        writer.write_all(b"unsafe").unwrap();
+        let data=writer.finish().unwrap().into_inner();
+        let out=tempfile::tempdir().unwrap();
+        let extracted=extract_archive_all(std::io::Cursor::new(data),out.path()).unwrap();
+        assert_eq!(extracted,1);
+        assert_eq!(fs::read(out.path().join("nested/value.txt")).unwrap(),b"safe");
+    }
+
+    #[test]
     fn creates_zip_with_only_allowlisted_resources() {
         let source = tempfile::tempdir().unwrap();
         fs::create_dir_all(source.path().join("assets")).unwrap();
