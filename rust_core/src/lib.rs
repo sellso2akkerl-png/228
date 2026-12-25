@@ -2605,6 +2605,18 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCompareDirectories(
 
 #[cfg(target_os = "android")]
 #[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCompareDecompilerOutputs(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, root: jni::objects::JString
+) -> jni::sys::jstring {
+    let result=env.get_string(&root).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string())
+        .and_then(|p|compare_decompiler_outputs(Path::new(&p)))
+        .and_then(|v|serde_json::to_string(&v).map_err(|e|e.to_string()));
+    let out=result.unwrap_or_else(|e|serde_json::json!({"error":e}).to_string());
+    match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
 pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeListFiles(
     mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
     root: jni::objects::JString, extension: jni::objects::JString
