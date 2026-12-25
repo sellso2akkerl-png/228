@@ -33,4 +33,8 @@ object RustBridge {
     external fun nativeCreateDirectoryZip(sourceDirectory: String, outputZip: String): String
 
     external fun nativeCreateRecoveredProject(resultDirectory: String): String
+
+    external fun nativeSentinelClassBytes(): ByteArray
+
+    external fun nativeClassName(classBytes: ByteArray): String
 }
