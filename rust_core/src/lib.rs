@@ -1401,10 +1401,33 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeArchive(
         .and_then(|path| {
             let class_summary = inspect_archive_class_summary(File::open(&path).map_err(|e| e.to_string())?)?;
             let protection = scan_archive_protection(File::open(&path).map_err(|e| e.to_string())?)?;
+            let dll_reports = inspect_archive_dlls(File::open(&path).map_err(|e| e.to_string())?)?;
+            let mut manifest_value = serde_json::Value::Null;
+            {
+                let mut archive = zip::ZipArchive::new(File::open(&path).map_err(|e| e.to_string())?)
+                    .map_err(|e| format!("ZIP open failed: {e}"))?;
+                for index in 0..archive.len() {
+                    let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
+                    if !entry.is_dir() && entry.name().eq_ignore_ascii_case("META-INF/MANIFEST.MF") {
+                        if entry.size() <= 1024 * 1024 {
+                            let mut text = String::new();
+                            entry.take(1024 * 1024 + 1).read_to_string(&mut text)
+                                .map_err(|e| format!("Manifest read failed: {e}"))?;
+                            manifest_value = serde_json::to_value(parse_jar_manifest(&text))
+                                .map_err(|e| e.to_string())?;
+                        } else {
+                            manifest_value = serde_json::json!({"error":"Manifest exceeds 1 MiB limit"});
+                        }
+                        break;
+                    }
+                }
+            }
             let mut report = serde_json::to_value(class_summary).map_err(|e| e.to_string())?;
             if let Some(object) = report.as_object_mut() {
                 object.insert("protection_scan".to_owned(), serde_json::to_value(protection).map_err(|e| e.to_string())?);
                 object.insert("protection_scan_limitation".to_owned(), serde_json::json!("Индикаторы эвристические и не доказывают наличие или отсутствие защиты."));
+                object.insert("embedded_dlls".to_owned(), serde_json::to_value(dll_reports).map_err(|e| e.to_string())?);
+                object.insert("jar_manifest".to_owned(), manifest_value);
             }
             serde_json::to_string(&report).map_err(|e| e.to_string())
         });
