@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::path::{Component, Path};
 
@@ -268,7 +268,12 @@ pub fn extract_resources<R: Read + Seek>(reader: R, output_dir: &Path) -> Result
                 return Err(format!("Destination escapes output directory: {name}"));
             }
         }
-        let mut file = File::create(&destination).map_err(|e| format!("Create file {name}: {e}"))?;
+        // Refuse existing files/symlinks and duplicate ZIP entries.
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&destination)
+            .map_err(|e| format!("Create new file {name}: {e}"))?;
         loop {
             let count = entry.read(&mut buffer).map_err(|e| format!("Read {name}: {e}"))?;
             if count == 0 { break; }
@@ -330,6 +335,12 @@ fn add_resource_directory_to_zip(
 pub fn create_resource_zip(source_dir: &Path, output_file: &Path) -> Result<(usize, u64), String> {
     let root = source_dir.canonicalize().map_err(|e| format!("Source directory error: {e}"))?;
     if !root.is_dir() { return Err("Resource source is not a directory".to_owned()); }
+    let output_parent = output_file.parent().unwrap_or_else(|| Path::new("."));
+    let canonical_output_parent = output_parent.canonicalize()
+        .map_err(|e| format!("ZIP output directory error: {e}"))?;
+    if canonical_output_parent.starts_with(&root) {
+        return Err("ZIP output must be outside the resource source directory".to_owned());
+    }
     if output_file.exists() { fs::remove_file(output_file).map_err(|e| e.to_string())?; }
     let file = File::create(output_file).map_err(|e| format!("Create ZIP failed: {e}"))?;
     let mut writer = zip::ZipWriter::new(file);
