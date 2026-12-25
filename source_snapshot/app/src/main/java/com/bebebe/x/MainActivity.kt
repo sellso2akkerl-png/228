@@ -1535,185 +1535,75 @@ class MainActivity : Activity() {
 
     private fun searchFiles() {
         val query = searchInput.text.toString().trim()
-
+        val root = resultDir
         if (query.isEmpty()) {
             showResult("Введи текст для поиска.")
             return
         }
-
+        if (root == null || !root.isDirectory) {
+            showResult("Сначала обработай архив.")
+            return
+        }
         Thread {
-            val matches = mutableListOf<String>()
-
-            allFiles().forEach { file ->
-                if (matches.size >= 200) return@forEach
-
-                try {
-                    if (file.length() <= 2_000_000L) {
-                        val content = file.readText(
-                            Charsets.UTF_8
-                        )
-
-                        if (content.contains(query, ignoreCase = true)) {
-                            matches.add(
-                                file.relativeTo(resultDir!!).path
-                            )
-                        }
-                    }
-                } catch (_: Exception) {
-                }
+            try {
+                val raw = RustBridge.nativeSearchDirectory(root.absolutePath, query)
+                val result = org.json.JSONArray(raw)
+                val matches = (0 until result.length()).map { result.optString(it) }
+                showResult(
+                    "Поиск: $query\nНайдено: ${matches.size}\n\n" +
+                        if (matches.isEmpty()) "Совпадений нет." else matches.joinToString("\n")
+                )
+            } catch (e: Throwable) {
+                showResult("Ошибка поиска Rust: ${e.message ?: e.javaClass.simpleName}")
             }
-
-            showResult(
-                "Поиск: $query\nНайдено: ${matches.size}\n\n" +
-                if (matches.isEmpty()) "Совпадений нет."
-                else matches.joinToString("\n")
-            )
         }.start()
     }
 
     private fun showStatistics() {
-        val files = allFiles()
-
-        if (files.isEmpty()) {
+        val root = resultDir
+        if (root == null || !root.isDirectory) {
             showResult("Сначала обработай архив.")
             return
         }
-
-        val classes = files.count { it.extension.equals("class", true) }
-        val allJavaFiles = files.filter { it.extension.equals("java", true) }
-        val bestJavaDir = File(resultDir!!, "decompiled_best")
-        val javaFiles = if (bestJavaDir.exists()) {
-            bestJavaDir.walkTopDown()
-                .filter { it.isFile && it.extension.equals("java", true) }
-                .toList()
-        } else {
-            allJavaFiles
-        }
-        val jars = files.filter { it.extension.equals("jar", true) }
-        val xml = files.count { it.extension.equals("xml", true) }
-        val json = files.count { it.extension.equals("json", true) }
-
-        val resourceExtensions = setOf(
-            "png", "jpg", "jpeg", "webp", "gif", "bmp",
-            "webm", "mp3", "ogg", "wav", "ttf", "otf",
-            "properties", "txt", "html", "css", "smali",
-            "dex", "so", "arsc"
-        )
-        val resources = files.count {
-            it.extension.lowercase() in resourceExtensions
-        }
-
-        val packageRegex = Regex(
-            """(?m)^\s*package\s+([A-Za-z0-9_$.]+)\s*;"""
-        )
-        val methodRegex = Regex(
-            """(?m)^\s*(?:(?:public|protected|private|static|final|abstract|synchronized|native|default|strictfp)\s+)*(?:<[^>\n]+>\s*)?[\w.$\[\]<>?, ]+\s+\w+\s*\([^;\n]*\)\s*(?:throws\s+[\w., ]+)?\s*\{"""
-        )
-        val fieldRegex = Regex(
-            """(?m)^\s*(?:(?:public|protected|private|static|final|transient|volatile)\s+)+[\w.$\[\]<>?, ]+\s+\w+\s*(?:=|;)"""
-        )
-
-        var methodCount = 0
-        var fieldCount = 0
-        val packages = sortedSetOf<String>()
-
-        javaFiles.forEach { file ->
+        Thread {
             try {
-                if (file.length() <= 5_000_000L) {
-                    val code = file.readText(Charsets.UTF_8)
-                    methodCount += methodRegex.findAll(code).count()
-                    fieldCount += fieldRegex.findAll(code).count()
-                    packageRegex.find(code)?.groupValues?.getOrNull(1)?.let {
-                        packages.add(it)
-                    }
-                }
-            } catch (_: Exception) {
+                setStatus("Rust: расширенная статистика и зависимости…")
+                val result = JSONObject(RustBridge.nativeAnalyzeDirectory(root.absolutePath))
+                if (result.has("error")) error(result.optString("error"))
+                val report = result.optString("report", "Отчёт не получен")
+                val summary = report + "\n\nЗависимости: dependency_report.txt"
+                setStatus("Статистика и зависимости рассчитаны Rust-ядром")
+                showResult(summary)
+                runOnUiThread { exportButton.isEnabled = true }
+            } catch (e: Throwable) {
+                setStatus("Ошибка Rust-анализа")
+                showResult("Не удалось рассчитать статистику: ${e.message ?: e.javaClass.simpleName}")
             }
-        }
-
-        val totalBytes = files.sumOf { it.length() }
-        val decompiled = javaFiles.size
-        val failed = (classes - decompiled).coerceAtLeast(0)
-
-        val report = buildString {
-            appendLine("РАСШИРЕННАЯ СТАТИСТИКА BEBEBE X 5.5.0")
-            appendLine()
-            appendLine("Всего файлов: ${files.size}")
-            appendLine("CLASS-файлов: $classes")
-            appendLine("Всего Java-вариантов от движков: ${allJavaFiles.size}")
-            appendLine("Файлов в decompiled_best: $decompiled")
-            appendLine("Успешно декомпилировано (оценка): $decompiled")
-            appendLine("Без отдельного Java-файла: $failed")
-            appendLine("JAR-библиотек: ${jars.size}")
-            appendLine("Пакетов Java: ${packages.size}")
-            appendLine("Методов (оценка по Java-коду): $methodCount")
-            appendLine("Полей (оценка по Java-коду): $fieldCount")
-            appendLine("XML: $xml")
-            appendLine("JSON: $json")
-            appendLine("Других ресурсов: $resources")
-            appendLine()
-            appendLine("Общий размер: ${totalBytes / 1024 / 1024} МБ")
-            appendLine()
-            appendLine("ПАКЕТЫ:")
-            packages.take(200).forEach { appendLine(it) }
-            if (packages.size > 200) {
-                appendLine("... и ещё ${packages.size - 200}")
-            }
-            appendLine()
-            appendLine("БИБЛИОТЕКИ:")
-            jars.take(100).forEach {
-                appendLine(it.relativeTo(resultDir!!).path)
-            }
-        }
-
-        try {
-            File(resultDir!!, "statistics_report.txt").writeText(report)
-        } catch (_: Exception) {
-        }
-
-        showResult(report)
+        }.start()
     }
 
     private fun analyzeDependencies() {
-        val files = allFiles()
-
-        val jars = files.filter {
-            it.extension.equals("jar", true)
+        val root = resultDir
+        if (root == null || !root.isDirectory) {
+            showResult("Сначала обработай архив.")
+            return
         }
-
-        val classes = files.filter {
-            it.extension.equals("class", true)
-        }
-
-        val packages = classes.mapNotNull {
-            val parent = it.parentFile?.relativeTo(resultDir!!)?.path
-            parent?.replace('/', '.')?.replace('\\', '.')
-        }.distinct().sorted()
-
-        val report = buildString {
-            appendLine("АНАЛИЗ ЗАВИСИМОСТЕЙ")
-            appendLine()
-            appendLine("CLASS-файлов: ${classes.size}")
-            appendLine("JAR-библиотек: ${jars.size}")
-            appendLine()
-            appendLine("НАЙДЕННЫЕ JAR:")
-            jars.forEach {
-                appendLine(it.relativeTo(resultDir!!).path)
+        Thread {
+            try {
+                setStatus("Rust: анализ зависимостей…")
+                RustBridge.nativeAnalyzeDirectory(root.absolutePath).also { raw ->
+                    val result = JSONObject(raw)
+                    if (result.has("error")) error(result.optString("error"))
+                }
+                val report = File(root, "dependency_report.txt").takeIf { it.isFile }?.readText()
+                    ?: "Отчёт зависимостей не создан."
+                setStatus("Анализ зависимостей завершён Rust-ядром")
+                showResult(report)
+            } catch (e: Throwable) {
+                setStatus("Ошибка анализа зависимостей")
+                showResult("Не удалось выполнить анализ зависимостей: ${e.message ?: e.javaClass.simpleName}")
             }
-            appendLine()
-            appendLine("ПАКЕТЫ:")
-            packages.take(250).forEach {
-                appendLine(it)
-            }
-        }
-
-        showResult(report)
-
-        try {
-            File(resultDir, "dependency_report.txt")
-                .writeText(report)
-        } catch (_: Exception) {
-        }
+        }.start()
     }
 
     private fun processCompareFirst(uri: Uri) {
@@ -1756,56 +1646,22 @@ class MainActivity : Activity() {
     private fun compareArchives() {
         val first = firstCompareDir
         val second = secondCompareDir
-
         if (first == null || second == null) {
             showResult("Не удалось найти оба архива.")
             return
         }
-
-        val firstFiles = first.walkTopDown()
-            .filter { it.isFile }
-            .associateBy { it.relativeTo(first).path }
-
-        val secondFiles = second.walkTopDown()
-            .filter { it.isFile }
-            .associateBy { it.relativeTo(second).path }
-
-        val added = secondFiles.keys - firstFiles.keys
-        val removed = firstFiles.keys - secondFiles.keys
-        val common = firstFiles.keys.intersect(secondFiles.keys)
-
-        val changed = common.filter { path ->
-            firstFiles[path]!!.length() != secondFiles[path]!!.length() ||
-            !MessageDigest.isEqual(
-                sha256(firstFiles[path]!!),
-                sha256(secondFiles[path]!!)
-            )
-        }
-
-        val report = buildString {
-            appendLine("СРАВНЕНИЕ АРХИВОВ")
-            appendLine()
-            appendLine("Добавлено: ${added.size}")
-            appendLine("Удалено: ${removed.size}")
-            appendLine("Изменено: ${changed.size}")
-            appendLine()
-            appendLine("ДОБАВЛЕННЫЕ ФАЙЛЫ:")
-            added.sorted().take(200).forEach { appendLine("+ $it") }
-            appendLine()
-            appendLine("УДАЛЁННЫЕ ФАЙЛЫ:")
-            removed.sorted().take(200).forEach { appendLine("- $it") }
-            appendLine()
-            appendLine("ИЗМЕНЁННЫЕ ФАЙЛЫ:")
-            changed.sorted().take(200).forEach { appendLine("* $it") }
-        }
-
         try {
-            File(resultDir ?: filesDir, "compare_report.txt")
-                .writeText(report)
-        } catch (_: Exception) {
+            setStatus("Rust: сравнение файлов и SHA-256…")
+            val result = JSONObject(RustBridge.nativeCompareDirectories(
+                first.absolutePath, second.absolutePath, (resultDir ?: filesDir).absolutePath
+            ))
+            if (result.has("error")) error(result.optString("error"))
+            setStatus("Сравнение завершено Rust-ядром")
+            showResult(result.optString("report", "Отчёт сравнения не получен"))
+        } catch (e: Throwable) {
+            setStatus("Ошибка сравнения")
+            showResult("Не удалось сравнить архивы: ${e.message ?: e.javaClass.simpleName}")
         }
-
-        showResult(report)
     }
 
     private fun sha256(file: File): ByteArray {
