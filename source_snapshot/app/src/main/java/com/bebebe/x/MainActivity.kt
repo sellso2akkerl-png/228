@@ -1409,84 +1409,16 @@ class MainActivity : Activity() {
                 setStatus("Rust: структурный анализ и граф прямых вызовов…")
                 val result = JSONObject(RustBridge.nativeAnalyzeProtectionDirectory(root.absolutePath))
                 if (result.has("error")) error(result.optString("error"))
-                val graph = result.optJSONObject("graph") ?: JSONObject()
-                val out = StringBuilder()
-                out.appendLine("СТАТИЧЕСКИЙ АНАЛИЗ ЗАЩИТЫ · RUST CORE")
-                out.appendLine()
-                out.appendLine("CLASS разобрано: ${result.optInt("classes_scanned")}")
-                out.appendLine("Ошибок разбора: ${result.optInt("classes_with_parse_errors")}")
-                out.appendLine("Методов: ${graph.optInt("methods")}")
-                out.appendLine("Прямых вызовов: ${graph.optInt("invocation_sites")}")
-                out.appendLine("Внутренних связей методов: ${graph.optInt("internal_method_links")}")
-                out.appendLine("Внешних/неразрешённых ссылок: ${graph.optInt("unresolved_method_links")}")
-                out.appendLine("Кандидатов точек входа по имени: ${graph.optInt("entry_point_candidates")}")
-                out.appendLine()
-                out.appendLine("ИНДИКАТОРЫ (эвристика по строкам constant pool)")
-                val indicators = result.optJSONArray("indicators") ?: org.json.JSONArray()
-                for (i in 0 until indicators.length()) {
-                    val item = indicators.optJSONObject(i) ?: continue
-                    out.appendLine("${item.optString("category")}: ${item.optInt("matching_classes")} классов")
-                    val samples = item.optJSONArray("matched_strings")
-                    if (samples != null && samples.length() > 0) {
-                        out.appendLine("  Строки: " + (0 until samples.length()).joinToString(", ") { samples.optString(it) })
-                    }
-                }
-                out.appendLine()
-                out.appendLine("API-СЕМЕЙСТВА (прямые инструкции вызова)")
-                val families = graph.optJSONObject("api_families") ?: JSONObject()
-                val familyNames = families.keys()
-                while (familyNames.hasNext()) {
-                    val key = familyNames.next()
-                    out.appendLine("$key: ${families.optInt(key)}")
-                }
-                out.appendLine()
-                out.appendLine("Созданы отчёты:")
-                out.appendLine("asm_analysis.csv")
-                out.appendLine("protection_analysis_report.txt")
-                out.appendLine("protection_method_map.txt")
-                out.appendLine("protection_class_map.txt")
-                out.appendLine("protection_api_map.txt")
-                out.appendLine("protection_entry_points.txt")
-                out.appendLine("protection_coverage_report.txt")
-                out.appendLine()
-                out.appendLine("Ограничения:")
-                out.appendLine("Это статический анализ. Прямые invoke-инструкции не показывают достижимость или выполнение.")
-                out.appendLine("Рефлексия, bootstrap handles, динамическая генерация, DEX и native-код не анализируются полностью.")
-                val limitations = result.optJSONArray("limitations")
-                if (limitations != null) {
-                    for (i in 0 until limitations.length()) out.appendLine("• " + limitations.optString(i))
-                }
-                File(root, "protection_analysis_report.txt").writeText(out.toString())
+                val reportFile = File(root, "protection_analysis_report.txt")
+                check(reportFile.isFile) { "Rust не создал protection_analysis_report.txt" }
+                val report = reportFile.readText()
                 finishProgress("Анализ защиты завершён")
-                setStatus("Структурный анализ и граф вызовов выполнены Rust-ядром")
-                showResult(out.toString())
+                setStatus("Анализ защиты и граф вызовов выполнены Rust-ядром")
+                showResult(report)
                 runOnUiThread { exportButton.isEnabled = true }
             } catch (e: Throwable) {
                 setStatus("Ошибка Rust-анализа защиты")
                 showResult("Не удалось выполнить анализ защиты: ${e.message ?: e.javaClass.simpleName}")
-            }
-        }.start()
-    }
-
-    private fun createRecoveredProject() {
-        val root = resultDir
-        if (root == null || !root.isDirectory) {
-            showResult("Сначала выбери и обработай APK, JAR или ZIP.")
-            return
-        }
-        Thread {
-            try {
-                setStatus("Rust: создание восстановленного Gradle-проекта…")
-                val result = JSONObject(RustBridge.nativeCreateRecoveredProject(root.absolutePath))
-                if (result.has("error")) error(result.optString("error"))
-                val report = result.optString("report", File(root, "recovery_report.txt").readText())
-                finishProgress("Gradle-проект создан")
-                setStatus("Проект создан Rust-ядром")
-                showResult(report + "\n\nПроект включён в следующий экспорт ZIP.")
-                runOnUiThread { exportButton.isEnabled = true }
-            } catch (e: Throwable) {
-                setStatus("Ошибка восстановления проекта")
-                showResult("Не удалось создать Gradle-проект: ${e.message ?: e.javaClass.simpleName}")
             }
         }.start()
     }
