@@ -273,7 +273,10 @@ pub struct ClassGraphSummary{
     pub entry_point_candidates:usize,pub api_families:BTreeMap<String,usize>,
 }
 
+fn csv_quote(value:&str)->String{format!("\"{}\"",value.replace('"',"\\"\\""))}
+
 pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,String>{
+    let mut asm_csv=String::from("file,class_name,major_version,super_name,interfaces,fields,methods,status\\n");
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     if !root.is_dir(){return Err("Analysis directory does not exist".to_owned());}
     let mut files=Vec::new();collect_files_limited(&root,"class",&mut files,20_000)?;
@@ -288,6 +291,11 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
         let class=match inspect_class_structure(&data){Ok(v)=>v,Err(_)=>{summary.classes_with_errors+=1;continue;}};
         summary.classes_parsed+=1;summary.methods+=class.methods.len();
         if class_lines.len()<10_000{class_lines.push(format!("{} extends {} implements {}",class.class_name,class.super_name.as_deref().unwrap_or("<none>"),class.interfaces.join(", ")));}
+        let relative=file.strip_prefix(&root).unwrap_or(file).to_string_lossy();
+        asm_csv.push_str(&format!("{},{},{},{},{},{},{},OK\n",
+            csv_quote(&relative),csv_quote(&class.class_name),class.major_version,
+            csv_quote(class.super_name.as_deref().unwrap_or("")),
+            csv_quote(&class.interfaces.join("|")),class.fields_count,class.methods_count));
         for method in &class.methods{
             methods_set.insert(format!("{}#{}{}",class.class_name,method.name,method.descriptor));
             if ["main","init","onInitialize","onEnable","onDisable","onCreate","premain","agentmain"].contains(&method.name.as_str()){
@@ -343,6 +351,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     for line in &entry_lines{entry_report.push_str(line);entry_report.push('\n');}
     let coverage=format!("RUST BYTECODE COVERAGE\nCLASS files found: {}\nParsed: {}\nParse/size/read errors: {}\nMethods: {}\nInvocation sites: {}\n\nLimits: 20,000 CLASS files, 8 MiB each, 512 MiB aggregate input.\nOnly direct invoke instructions are decoded; control flow, reflection targets, bootstrap handles and runtime-generated calls are not fully resolved.\n",
         files.len(),summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.invocation_sites);
+    fs::write(root.join("asm_analysis.csv"),asm_csv).map_err(|e|e.to_string())?;
     fs::write(root.join("protection_method_map.txt"),method_report).map_err(|e|e.to_string())?;
     fs::write(root.join("protection_class_map.txt"),class_report).map_err(|e|e.to_string())?;
     fs::write(root.join("protection_api_map.txt"),api_report).map_err(|e|e.to_string())?;
