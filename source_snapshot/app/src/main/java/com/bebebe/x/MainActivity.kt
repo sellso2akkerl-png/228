@@ -1526,6 +1526,7 @@ class MainActivity : Activity() {
                 val architecture = result.optString("machine_name", "не определена")
                 val clr = result.optBoolean("clr_runtime_present", false)
                 val metadataVersion = result.optString("dotnet_metadata_version", "")
+                val moduleName = result.optString("dotnet_module_name", "")
                 val metadataStreams = result.optJSONArray("dotnet_metadata_streams")
                 val metadataStreamNames = metadataStreams?.let { array ->
                     (0 until array.length()).mapNotNull { index -> array.optString(index).takeIf { it.isNotBlank() } }
@@ -1539,6 +1540,7 @@ class MainActivity : Activity() {
                     Файл: ${queryName(uri)}
                     Архитектура: $architecture
                     CLR/.NET runtime: ${if (clr) "обнаружен" else "не обнаружен"}
+                    Имя .NET-модуля: ${moduleName.ifBlank { "не найдено" }}
                     Версия .NET metadata: ${metadataVersion.ifBlank { "не найдена" }}
                     Потоки metadata: ${metadataStreamNames.joinToString().ifBlank { "не найдены" }}
                     Секции: $sections
