@@ -3218,7 +3218,7 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeReadTextFile(
 pub fn summarize_dll_report(raw_json: &str, file_name: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json).map_err(|e| format!("Invalid DLL report: {e}"))?;
     if let Some(error) = report.get("error").and_then(|v| v.as_str()) { return Err(error.to_owned()); }
-    let string = |key: &str, fallback: &str| report.get(key).and_then(|v| v.as_str()).filter(|v| !v.is_empty()).unwrap_or(fallback);
+    let string = |key: &str, fallback: &str| report.get(key).and_then(|v| v.as_str()).filter(|v| !v.is_empty()).map(str::to_owned).unwrap_or_else(|| fallback.to_owned());
     let count = |key: &str| report.get(key).and_then(|v| v.as_array()).map_or(0, |v| v.len());
     let clr = report.get("clr_runtime_present").and_then(|v| v.as_bool()).unwrap_or(false);
     let streams = report.get("dotnet_metadata_streams").and_then(|v| v.as_array())
