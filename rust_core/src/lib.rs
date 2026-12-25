@@ -1638,6 +1638,28 @@ mod tests {
 
 
     #[test]
+    fn reads_bounded_dotnet_metadata_root_and_stream_names() {
+        let mut bytes = vec![0u8; 0x400];
+        let section = PeSection {
+            name: ".text".to_owned(), virtual_size: 0x300, virtual_address: 0x1000,
+            raw_size: 0x300, raw_pointer: 0x100, characteristics: 0,
+        };
+        // CLR header points to the metadata root inside the same mapped section.
+        bytes[0x108..0x10c].copy_from_slice(&0x1100u32.to_le_bytes());
+        bytes[0x10c..0x110].copy_from_slice(&0x80u32.to_le_bytes());
+        bytes[0x300..0x304].copy_from_slice(b"BSJB");
+        bytes[0x30c..0x310].copy_from_slice(&4u32.to_le_bytes());
+        bytes[0x310..0x314].copy_from_slice(b"v4\0\0");
+        bytes[0x316..0x318].copy_from_slice(&1u16.to_le_bytes());
+        bytes[0x318..0x31c].copy_from_slice(&0x30u32.to_le_bytes());
+        bytes[0x31c..0x320].copy_from_slice(&4u32.to_le_bytes());
+        bytes[0x320..0x324].copy_from_slice(b"#~\0\0");
+        let (version, streams) = inspect_dotnet_metadata(&bytes, &[section], Some(0x1000));
+        assert_eq!(version.as_deref(), Some("v4"));
+        assert_eq!(streams, vec!["#~".to_owned()]);
+    }
+
+    #[test]
     fn decodes_modified_utf8_class_names() {
         let decoded=decode_modified_utf8(&[0xC0,0x80,0xED,0xA0,0xBD,0xED,0xB8,0x80]);
         assert_eq!(decoded,"\0😀");
