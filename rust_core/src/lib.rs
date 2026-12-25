@@ -908,9 +908,11 @@ mod tests {
         fs::create_dir_all(root.path().join("decompiled/example")).unwrap();
         fs::write(root.path().join("catalog.json"), r#"{"modules":[{"name":"AuraModule","category":"Combat","premium":true}]}"#).unwrap();
         fs::write(root.path().join("decompiled/example/AuraModule.java"), "class AuraModule { void run() {} }").unwrap();
+        fs::write(root.path().join("decompiled/example/Speed.java"), "class Speed {}").unwrap();
         let summary = analyze_module_inventory(root.path()).unwrap();
         assert_eq!(summary.catalog_items, 1);
         assert_eq!(summary.matched_by_path, 1);
+        assert_eq!(summary.heuristic_categories.get("Movement").unwrap().len(), 1);
         assert!(root.path().join("module_inventory.csv").is_file());
         assert!(root.path().join("module_inventory.html").is_file());
         assert!(root.path().join("module_categories_report.txt").is_file());
