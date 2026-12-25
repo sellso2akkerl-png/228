@@ -690,6 +690,19 @@ class MainActivity : Activity() {
                 }
             }
 
+            // Run the Rust inventory against the original seekable archive before cleanup.
+            // Failure is recorded but does not block the existing Java decompilation path.
+            try {
+                val rustInventory = RustBridge.nativeInspectArchive(archiveCopy.absolutePath)
+                File(destination, "rust_archive_inventory.json").writeText(rustInventory)
+            } catch (error: Throwable) {
+                val failure = JSONObject().put(
+                    "error",
+                    error.message ?: error.javaClass.simpleName
+                )
+                File(destination, "rust_archive_inventory.json").writeText(failure.toString(2))
+            }
+
             require(count > 0) {
                 "В выбранном файле не найдено записей ZIP. Проверь, что выбран именно исходный .jar/.apk/.zip, а не ярлык или пустой файл."
             }
