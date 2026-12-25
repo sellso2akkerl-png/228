@@ -114,3 +114,20 @@ ambiguous class filenames. This Rust report is intentionally separate from
 the existing ASM call graph, bootstrap-handle and entry-point reports; it does
 not claim to replace bytecode instruction analysis. JNI returns only aggregate
 counts and the report filename, not the full findings list.
+
+
+## Rust-owned directory operations
+
+Android now delegates the following operations through JNI:
+- Directory statistics and dependency inventory, including bounded Java source estimates.
+- Case-insensitive text search over bounded regular files.
+- Directory comparison using streaming SHA-256 digests.
+- Full result ZIP creation (up to 20,000 files / 512 MiB).
+- Full ZIP/JAR/APK extraction (up to 20,000 entries / 512 MiB), with traversal checks,
+  symlink-entry rejection, duplicate-file refusal and create-new output files.
+
+The Android layer still obtains user-selected URIs and copies data through the
+Storage Access Framework. Those platform operations remain Kotlin glue; archive
+walking, content inspection, comparison and ZIP construction/extraction are Rust.
+Directory comparison and export skip symbolic links. Filesystem race resistance
+depends on the platform filesystem; this is not a claim of race-free extraction.
