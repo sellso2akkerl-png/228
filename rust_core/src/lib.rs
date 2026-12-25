@@ -3830,6 +3830,48 @@ mod decompiler_comparison_summary_tests {
     }
 }
 
+/// Validates the result of building the Procyon CLASS index archive.
+pub fn validate_class_index_result(raw_json: &str) -> Result<(usize, u64), String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid CLASS index result: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|value| value.as_str()) {
+        return Err(error.to_owned());
+    }
+    let files = report.get("files").and_then(|value| value.as_u64())
+        .ok_or("Missing or invalid CLASS index file count")?;
+    let bytes = report.get("bytes").and_then(|value| value.as_u64())
+        .ok_or("Missing or invalid CLASS index byte count")?;
+    Ok((
+        usize::try_from(files).map_err(|_| "CLASS index file count out of range")?,
+        bytes,
+    ))
+}
+
+#[cfg(test)]
+mod class_index_result_tests {
+    use super::validate_class_index_result;
+
+    #[test]
+    fn validates_class_index_counts() {
+        assert_eq!(
+            validate_class_index_result(r#"{"files":12,"bytes":4096}"#).unwrap(),
+            (12, 4096)
+        );
+        assert_eq!(
+            validate_class_index_result(r#"{"files":0,"bytes":0}"#).unwrap(),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn rejects_class_index_errors_and_invalid_fields() {
+        assert!(validate_class_index_result(r#"{"error":"index failed"}"#).is_err());
+        assert!(validate_class_index_result(r#"{"files":12}"#).is_err());
+        assert!(validate_class_index_result(r#"{"files":-1,"bytes":4}"#).is_err());
+        assert!(validate_class_index_result("invalid").is_err());
+    }
+}
+
 /// Validates and extracts the human-readable directory comparison report.
 pub fn summarize_directory_comparison(raw_json: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
