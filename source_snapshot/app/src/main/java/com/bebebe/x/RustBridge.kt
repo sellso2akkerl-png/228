@@ -27,6 +27,8 @@ object RustBridge {
 
     external fun nativeValidateArchiveExtraction(rawJson: String): String
 
+    external fun nativeValidateResourceExtraction(rawJson: String): String
+
     external fun nativeAnalyzeArchive(archivePath: String): String
 
     external fun nativeExtractResources(archivePath: String, outputDirectory: String): String
