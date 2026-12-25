@@ -3794,6 +3794,45 @@ mod resource_extraction_result_validation_tests {
     }
 }
 
+/// Validates the structured result of the Rust protection-analysis pipeline.
+pub fn validate_protection_analysis_result(raw_json: &str) -> Result<(), String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid protection analysis result: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|value| value.as_str()) {
+        return Err(error.to_owned());
+    }
+    report.get("classes_scanned").and_then(|value| value.as_u64())
+        .ok_or("Missing or invalid classes_scanned")?;
+    report.get("classes_with_parse_errors").and_then(|value| value.as_u64())
+        .ok_or("Missing or invalid classes_with_parse_errors")?;
+    if !report.get("graph").map(serde_json::Value::is_object).unwrap_or(false) {
+        return Err("Missing protection-analysis graph".to_owned());
+    }
+    if report.get("report_file").and_then(|value| value.as_str())
+        != Some("protection_analysis_report.txt") {
+        return Err("Missing protection-analysis report file".to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod protection_analysis_validation_tests {
+    use super::validate_protection_analysis_result;
+
+    #[test]
+    fn accepts_complete_protection_result() {
+        let raw = r#"{"classes_scanned":12,"classes_with_parse_errors":1,"graph":{},"report_file":"protection_analysis_report.txt"}"#;
+        assert!(validate_protection_analysis_result(raw).is_ok());
+    }
+
+    #[test]
+    fn rejects_errors_and_incomplete_results() {
+        assert!(validate_protection_analysis_result(r#"{"error":"scan failed"}"#).is_err());
+        assert!(validate_protection_analysis_result(r#"{"classes_scanned":12}"#).is_err());
+        assert!(validate_protection_analysis_result("invalid").is_err());
+    }
+}
+
 /// Validates and formats the recovered-project creation result.
 pub fn summarize_recovered_project(raw_json: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
@@ -3991,6 +4030,18 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateResourceExtrac
     let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
         .map_err(|error| error.to_string()).and_then(|raw| validate_resource_extraction_result(&raw));
     let output = result.map(|count| count.to_string())
+        .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateProtectionAnalysis(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string()).and_then(|raw| validate_protection_analysis_result(&raw));
+    let output = result.map(|_| "OK".to_owned())
         .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
