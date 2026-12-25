@@ -1,0 +1,32 @@
+name: Validate BEBEBE X Rust Core
+
+on:
+  push:
+    branches:
+      - bebebe-x-rust-migration
+    paths:
+      - "rust_core/**"
+      - ".github/workflows/rust-core.yml"
+  pull_request:
+    paths:
+      - "rust_core/**"
+      - ".github/workflows/rust-core.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust_core
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_core
+      - name: Run tests
+        run: cargo test --all-targets
