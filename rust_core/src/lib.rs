@@ -638,6 +638,7 @@ pub struct PeSection {
     pub virtual_size: u32,
     pub virtual_address: u32,
     pub raw_size: u32,
+    pub raw_pointer: u32,
     pub characteristics: u32,
 }
 
@@ -671,13 +672,11 @@ fn pe_rva_to_offset(rva: u32, sections: &[PeSection], bytes_len: usize) -> Optio
         if rva >= section.virtual_address && rva - section.virtual_address < span {
             let delta = (rva - section.virtual_address) as usize;
             if delta >= section.raw_size as usize { return None; }
-            let raw = section.raw_size as usize;
-            let _ = raw;
-            // Raw file offset is attached separately by the section table in the parser.
-            return None;
+            let offset = (section.raw_pointer as usize).checked_add(delta)?;
+            return (offset < bytes_len).then_some(offset);
         }
     }
-    if (rva as usize) < bytes_len { Some(rva as usize) } else { None }
+    (rva as usize < bytes_len).then_some(rva as usize)
 }
 
 fn read_c_string(bytes: &[u8], offset: usize, max_len: usize) -> Option<String> {
@@ -745,15 +744,89 @@ pub fn parse_pe_headers(bytes: &[u8]) -> Result<PeReport, String> {
         if raw_size > 0 && raw_pointer.checked_add(raw_size as usize).map_or(true, |end| end > bytes.len()) {
             warnings.push(format!("Section {name} raw data extends beyond available file bytes"));
         }
-        sections.push(PeSection { name, virtual_size, virtual_address, raw_size, characteristics: section_characteristics });
+        sections.push(PeSection { name, virtual_size, virtual_address, raw_size, raw_pointer: raw_pointer as u32, characteristics: section_characteristics });
     }
     let machine_name = match machine {
         0x014c => "x86", 0x8664 => "x86_64", 0x01c0 | 0x01c4 => "ARM",
         0xaa64 => "ARM64", 0x0200 => "IA64", _ => "Unknown",
     }.to_owned();
+
+    let data_directory = |index: usize| -> Option<(u32, u32)> {
+        if index >= directory_count as usize { return None; }
+        let offset = directories_offset.checked_add(index.checked_mul(8)?)?;
+        if offset.checked_add(8)? > optional_end { return None; }
+        Some((read_u32_le(bytes, offset).ok()?, read_u32_le(bytes, offset + 4).ok()?))
+    };
+    let mut imports = Vec::new();
+    if let Some((import_rva, import_size)) = data_directory(1) {
+        if import_rva != 0 && import_size != 0 {
+            if let Some(mut offset) = pe_rva_to_offset(import_rva, &sections, bytes.len()) {
+                for _ in 0..4096 {
+                    let descriptor = match bytes.get(offset..offset.saturating_add(20)) { Some(v) => v, None => break };
+                    let original_thunk = u32::from_le_bytes(descriptor[0..4].try_into().unwrap());
+                    let name_rva = u32::from_le_bytes(descriptor[12..16].try_into().unwrap());
+                    let first_thunk = u32::from_le_bytes(descriptor[16..20].try_into().unwrap());
+                    if original_thunk == 0 && name_rva == 0 && first_thunk == 0 { break; }
+                    if let Some(name_offset) = pe_rva_to_offset(name_rva, &sections, bytes.len()) {
+                        if let Some(library) = read_c_string(bytes, name_offset, 512) {
+                            let thunk_rva = if original_thunk != 0 { original_thunk } else { first_thunk };
+                            let mut functions = Vec::new();
+                            if let Some(mut thunk_offset) = pe_rva_to_offset(thunk_rva, &sections, bytes.len()) {
+                                let width = if is_64_bit { 8 } else { 4 };
+                                for _ in 0..4096 {
+                                    let value = if width == 8 {
+                                        match bytes.get(thunk_offset..thunk_offset.saturating_add(8)) { Some(v) => u64::from_le_bytes(v.try_into().unwrap()), None => break }
+                                    } else {
+                                        match bytes.get(thunk_offset..thunk_offset.saturating_add(4)) { Some(v) => u32::from_le_bytes(v.try_into().unwrap()) as u64, None => break }
+                                    };
+                                    if value == 0 { break; }
+                                    let ordinal_flag = if is_64_bit { 1u64 << 63 } else { 1u64 << 31 };
+                                    if value & ordinal_flag != 0 {
+                                        functions.push(format!("ordinal:{}", value & 0xffff));
+                                    } else if let Some(hint_name) = pe_rva_to_offset(value as u32, &sections, bytes.len()) {
+                                        if let Some(function) = read_c_string(bytes, hint_name.saturating_add(2), 512) {
+                                            functions.push(function);
+                                        }
+                                    }
+                                    thunk_offset = match thunk_offset.checked_add(width) { Some(v) => v, None => break };
+                                }
+                            }
+                            imports.push(PeImport { library, functions });
+                        }
+                    }
+                    offset = match offset.checked_add(20) { Some(v) => v, None => break };
+                }
+            } else { warnings.push("Import directory RVA cannot be mapped to file data".to_owned()); }
+        }
+    }
+
+    let mut exports = Vec::new();
+    if let Some((export_rva, export_size)) = data_directory(0) {
+        if export_rva != 0 && export_size >= 40 {
+            if let Some(offset) = pe_rva_to_offset(export_rva, &sections, bytes.len()) {
+                if let Some(directory) = bytes.get(offset..offset.saturating_add(40)) {
+                    let name_count = u32::from_le_bytes(directory[24..28].try_into().unwrap()).min(8192);
+                    let names_rva = u32::from_le_bytes(directory[32..36].try_into().unwrap());
+                    if let Some(mut names_offset) = pe_rva_to_offset(names_rva, &sections, bytes.len()) {
+                        for _ in 0..name_count {
+                            let name_rva = match bytes.get(names_offset..names_offset.saturating_add(4)) {
+                                Some(v) => u32::from_le_bytes(v.try_into().unwrap()), None => break
+                            };
+                            if let Some(name_offset) = pe_rva_to_offset(name_rva, &sections, bytes.len()) {
+                                if let Some(name) = read_c_string(bytes, name_offset, 512) { exports.push(name); }
+                            }
+                            names_offset = match names_offset.checked_add(4) { Some(v) => v, None => break };
+                        }
+                    }
+                }
+            } else { warnings.push("Export directory RVA cannot be mapped to file data".to_owned()); }
+        }
+    }
+
     Ok(PeReport {
         machine, machine_name, is_64_bit, section_count, timestamp, characteristics,
-        is_dll: characteristics & 0x2000 != 0, subsystem, clr_runtime_present, sections, warnings,
+        is_dll: characteristics & 0x2000 != 0, subsystem, clr_runtime_present,
+        imports, exports, sections, warnings,
     })
 }
 
