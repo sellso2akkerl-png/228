@@ -4027,6 +4027,42 @@ mod recovered_project_summary_tests {
     }
 }
 
+/// Formats the bounded directory-search result for the Android UI.
+pub fn summarize_directory_search(raw_json: &str, query: &str) -> Result<String, String> {
+    let matches: Vec<String> = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid directory search result: {e}"))?;
+    let details = if matches.is_empty() {
+        "Совпадений нет.".to_owned()
+    } else {
+        matches.join("\\n")
+    };
+    Ok(format!("Поиск: {query}\\nНайдено: {}\\n\\n{details}", matches.len()))
+}
+
+#[cfg(test)]
+mod directory_search_summary_tests {
+    use super::summarize_directory_search;
+
+    #[test]
+    fn formats_search_matches_and_empty_results() {
+        assert_eq!(
+            summarize_directory_search(r#"["src/A.java","src/B.java"]"#, "needle").unwrap(),
+            "Поиск: needle\\nНайдено: 2\\n\\nsrc/A.java\\nsrc/B.java"
+        );
+        assert_eq!(
+            summarize_directory_search("[]", "needle").unwrap(),
+            "Поиск: needle\\nНайдено: 0\\n\\nСовпадений нет."
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_search_payloads() {
+        assert!(summarize_directory_search(r#"{"error":"search failed"}"#, "x").is_err());
+        assert!(summarize_directory_search(r#"[1,"path"]"#, "x").is_err());
+        assert!(summarize_directory_search("invalid", "x").is_err());
+    }
+}
+
 /// Validates and formats the directory analysis response for the Android UI.
 pub fn summarize_directory_analysis(raw_json: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
