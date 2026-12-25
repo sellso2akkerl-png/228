@@ -1573,6 +1573,15 @@ mod tests {
     }
 
     #[test]
+    fn writes_decompiler_java_with_safe_package_and_engine_paths(){
+        let root=tempfile::tempdir().unwrap();
+        let relative=write_decompiler_java(root.path(),"cfr","pkg/Demo","package sample.test;\\npublic class Demo {}").unwrap();
+        assert_eq!(relative,"sample/test/Demo.java");
+        assert!(root.path().join("decompiled/sample/test/Demo.java").is_file());
+        assert!(write_decompiler_java(root.path(),"unknown","Demo","class Demo {}").is_err());
+    }
+
+    #[test]
     fn creates_procyon_class_index_with_only_class_entries(){
         let root=tempfile::tempdir().unwrap();
         let source=root.path().join("input");fs::create_dir_all(source.join("pkg")).unwrap();
