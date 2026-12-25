@@ -3048,35 +3048,38 @@ function apply(){let n=0;for(const r of rows){const ok=(!cat.value||r.dataset.ca
 
     private fun writeResourceExport(uri: Uri) {
         Thread {
+            val nativeZip = File(cacheDir, "bebebe_resource_export_${System.currentTimeMillis()}.zip")
             try {
                 val root = resourceExportDir ?: error("Нет подготовленных ресурсов")
-                val files = root.walkTopDown().filter { it.isFile }.toList()
-                var bytes = 0L
+                setStatus("Упаковка ресурсов через Rust…")
+                val nativeResult = RustBridge.nativeCreateResourceZip(
+                    root.absolutePath,
+                    nativeZip.absolutePath
+                )
+                val resultJson = JSONObject(nativeResult)
+                if (resultJson.has("error")) {
+                    error(resultJson.optString("error", "Ошибка Rust-упаковки"))
+                }
+                val files = resultJson.optInt("files", 0)
+                val bytes = resultJson.optLong("bytes", 0L)
+                require(nativeZip.isFile && nativeZip.length() > 0L) { "Rust не создал ZIP-файл" }
                 val output = contentResolver.openOutputStream(uri)
-                    ?: error("Не удалось создать ZIP")
-                ZipOutputStream(BufferedOutputStream(output)).use { zip ->
-                    files.forEach { file ->
-                        val relative = file.relativeTo(root).path.replace('\\', '/')
-                        val safe = safePath(relative) ?: return@forEach
-                        zip.putNextEntry(ZipEntry(safe))
-                        file.inputStream().use { input ->
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                zip.write(buffer, 0, n)
-                                bytes += n
-                            }
-                        }
-                        zip.closeEntry()
-                    }
+                    ?: error("Не удалось создать ZIP в выбранном месте")
+                output.use { destination ->
+                    nativeZip.inputStream().use { input -> input.copyTo(destination) }
                 }
                 finishProgress("Экспорт ресурсов завершён")
-                setStatus("ZIP с ресурсами сохранён")
-                showResult("ЭКСПОРТ РЕСУРСОВ ЗАВЕРШЁН\n\nФайлов: ${files.size}\nОбъём: ${bytes / 1024} КБ\nАрхив сохранён.")
+                setStatus("ZIP с ресурсами упакован Rust-ядром и сохранён")
+                showResult(
+                    "ЭКСПОРТ РЕСУРСОВ ЗАВЕРШЁН · RUST CORE\\n\\n" +
+                    "Файлов: $files\\nОбъём исходных данных: ${bytes / 1024} КБ\\n" +
+                    "ZIP сохранён. Исполняемые файлы не включались."
+                )
             } catch (e: Exception) {
                 setStatus("Ошибка экспорта ресурсов")
                 showResult("Не удалось сохранить ZIP ресурсов: ${e.message}")
+            } finally {
+                nativeZip.delete()
             }
         }.start()
     }
