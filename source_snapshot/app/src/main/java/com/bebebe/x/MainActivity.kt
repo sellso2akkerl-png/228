@@ -1249,7 +1249,10 @@ class MainActivity : Activity() {
 
     private fun showJavaCode(file: File) {
         try {
-            val code = file.readText()
+            val code = RustBridge.nativeReadTextFile(file.absolutePath)
+            if (code.startsWith("[BEBEBE_RUST_READ_ERROR]")) {
+                error(code.removePrefix("[BEBEBE_RUST_READ_ERROR] "))
+            }
 
             val view = TextView(this).apply {
                 text = code
