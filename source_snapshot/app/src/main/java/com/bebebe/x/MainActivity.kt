@@ -1353,9 +1353,11 @@ class MainActivity : Activity() {
         Thread {
             try {
                 setStatus("Rust: анализ зависимостей…")
-                RustBridge.nativeAnalyzeDirectory(root.absolutePath).also { raw ->
-                    val result = JSONObject(raw)
-                    if (result.has("error")) error(result.optString("error"))
+                val validation = RustBridge.nativeSummarizeDirectoryAnalysis(
+                    RustBridge.nativeAnalyzeDirectory(root.absolutePath)
+                )
+                if (validation.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
+                    error(validation.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
                 }
                 val report = File(root, "dependency_report.txt").takeIf { it.isFile }?.let(::readTextThroughRust)
                     ?: "Отчёт зависимостей не создан."
