@@ -47,4 +47,6 @@ object RustBridge {
     external fun nativeSentinelClassBytes(): ByteArray
 
     external fun nativeClassName(classBytes: ByteArray): String
+
+    external fun nativeReadClassBytes(classPath: String): ByteArray?
 }
