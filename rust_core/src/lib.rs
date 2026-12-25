@@ -634,6 +634,70 @@ pub fn create_recovered_project(root:&Path)->Result<serde_json::Value,String>{
 }
 
 
+
+fn decompiler_quality_score(path:&Path)->Result<i64,String>{
+    let source=fs::read_to_string(path).map_err(|e|e.to_string())?;
+    let non_empty=source.lines().filter(|l|!l.trim().is_empty()).count() as i64;
+    let mut type_count=0i64;
+    for token in source.split(|ch:char|!ch.is_ascii_alphanumeric()&&ch!='_'){
+        if ["class","interface","enum","record"].contains(&token){type_count+=1;}
+    }
+    let lower=source.to_ascii_lowercase();
+    let mut warnings=0i64;
+    for term in ["decompilation failed","could not load","error decompiling","unsupported feature"]{
+        warnings+=lower.match_indices(term).count() as i64;
+    }
+    Ok(non_empty+(source.len() as i64/80).min(2000)+type_count*25-warnings*250)
+}
+
+pub fn compare_decompiler_outputs(root:&Path)->Result<serde_json::Value,String>{
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    let mut maps=Vec::<(&str,BTreeMap<String,PathBuf>)>::new();
+    for (name,dir) in [("CFR","decompiled"),("Vineflower","decompiled_vineflower"),("Procyon","decompiled_procyon")]{
+        let base=root.join(dir);let mut map=BTreeMap::new();
+        if base.is_dir(){
+            for p in collect_all_files(&base,20_000)?{
+                if p.extension().and_then(|v|v.to_str()).map(|v|v.eq_ignore_ascii_case("java")).unwrap_or(false){
+                    let rel=p.strip_prefix(&base).map_err(|e|e.to_string())?.to_string_lossy().replace('\\',"/");
+                    if is_safe_archive_path(&rel){map.insert(rel,p);}
+                }
+            }
+        }
+        maps.push((name,map));
+    }
+    let mut paths=std::collections::BTreeSet::new();
+    for (_,map) in &maps{paths.extend(map.keys().cloned());}
+    let best=root.join("decompiled_best");
+    if best.exists(){fs::remove_dir_all(&best).map_err(|e|e.to_string())?;}
+    fs::create_dir_all(&best).map_err(|e|e.to_string())?;
+    let mut csv=String::from("java_path,cfr_score,vineflower_score,procyon_score,selected_engine\n");
+    let mut best_count=0usize;let mut rows=0usize;let mut copied_bytes=0u64;
+    for relative in paths{
+        let mut scores:Vec<Option<i64>>=Vec::new();
+        for (_,map) in &maps{
+            scores.push(map.get(&relative).and_then(|p|decompiler_quality_score(p).ok()));
+        }
+        let mut winner:Option<(usize,i64)>=None;
+        for (index,score) in scores.iter().enumerate(){
+            if let Some(value)=score{if winner.map(|(_,best)|*value>best).unwrap_or(true){winner=Some((index,*value));}}
+        }
+        if let Some((index,_))=winner{
+            let src=maps[index].1.get(&relative).unwrap();
+            let dest=best.join(&relative);
+            if let Some(parent)=dest.parent(){fs::create_dir_all(parent).map_err(|e|e.to_string())?;let canon=parent.canonicalize().map_err(|e|e.to_string())?;let base=best.canonicalize().map_err(|e|e.to_string())?;if !canon.starts_with(&base){return Err("Best Java path escapes output".to_owned());}}
+            let size=fs::metadata(src).map_err(|e|e.to_string())?.len();copied_bytes=copied_bytes.saturating_add(size);
+            if best_count>=20_000||copied_bytes>MAX_TOTAL_UNCOMPRESSED{return Err("Decompiler comparison exceeds output limits".to_owned());}
+            fs::copy(src,&dest).map_err(|e|e.to_string())?;best_count+=1;
+            let fields=vec![csv_quote(&relative),scores[0].map(|v|v.to_string()).unwrap_or_default(),scores[1].map(|v|v.to_string()).unwrap_or_default(),scores[2].map(|v|v.to_string()).unwrap_or_default(),maps[index].0.to_owned()];
+            csv.push_str(&format!("{},{},{},{},{}\n",fields[0],csv_quote(&fields[1]),csv_quote(&fields[2]),csv_quote(&fields[3]),csv_quote(&fields[4])));
+            rows+=1;
+        }
+    }
+    fs::write(root.join("engine_comparison.csv"),csv).map_err(|e|e.to_string())?;
+    let cfr_java=maps[0].1.len();
+    Ok(serde_json::json!({"best_count":best_count,"comparison_rows":rows,"cfr_java_count":cfr_java}))
+}
+
 pub fn list_directory_files(root:&Path,extension:&str)->Result<Vec<String>,String>{
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     let mut files=collect_all_files(&root,100_000)?;
