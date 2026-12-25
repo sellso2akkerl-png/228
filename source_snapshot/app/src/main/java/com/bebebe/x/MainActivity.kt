@@ -58,11 +58,11 @@ class MainActivity : Activity() {
     private var secondCompareDir: File? = null
     private var sourceName = "archive"
 
-    private val purple = Color.rgb(177, 105, 255)
-    private val dark = Color.rgb(10, 11, 22)
-    private val panel = Color.rgb(22, 24, 43)
-    private val muted = Color.rgb(164, 169, 190)
-    private val cyan = Color.rgb(87, 220, 230)
+    private val purple = Color.rgb(198, 239, 112)
+    private val dark = Color.rgb(10, 12, 12)
+    private val panel = Color.rgb(23, 28, 27)
+    private val muted = Color.rgb(145, 157, 151)
+    private val cyan = Color.rgb(198, 239, 112)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,7 +73,7 @@ class MainActivity : Activity() {
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(12))
+            setPadding(dp(18), dp(18), dp(18), dp(16))
             setBackgroundColor(dark)
         }
 
@@ -91,31 +91,31 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(22), dp(22), dp(22))
             background = rounded(
-                intArrayOf(Color.rgb(73, 42, 132), Color.rgb(31, 51, 105), Color.rgb(15, 91, 112)),
-                dp(26).toFloat()
+                intArrayOf(Color.rgb(25, 32, 27)),
+                dp(8).toFloat()
             )
-            elevation = dp(5).toFloat()
+            elevation = 0f
         }
         val brandLine = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(label("BEBEBE X", 29f, Color.WHITE, true))
-        brand.addView(label("ANDROID REVERSE TOOLKIT", 10f, Color.rgb(174, 237, 245), true))
+        brand.addView(label("BEBEBE X", 30f, Color.rgb(239, 244, 235), true).apply { letterSpacing = -0.04f })
+        brand.addView(label("REVERSE ENGINEERING WORKSPACE", 9f, Color.rgb(198, 239, 112), true).apply { letterSpacing = 0.16f })
         brandLine.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val versionPill = TextView(this).apply {
-            text = "5.5 MAX"
+            text = "BUILD 5.5"
             textSize = 11f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = rounded(intArrayOf(Color.argb(65, 255, 255, 255), Color.argb(35, 255, 255, 255)), dp(30).toFloat())
+            background = rounded(intArrayOf(Color.rgb(43, 53, 42)), dp(5).toFloat())
         }
         brandLine.addView(versionPill)
         hero.addView(brandLine)
-        hero.addView(label("Извлечение  •  декомпиляция  •  анализ", 13f, Color.rgb(235, 239, 255)).apply {
+        hero.addView(label("АНАЛИЗИРУЙТЕ. ИССЛЕДУЙТЕ. ПОНИМАЙТЕ.", 11f, Color.rgb(179, 190, 179), true).apply {
             setPadding(0, dp(14), 0, dp(2))
         })
         content.addView(hero, matchWrap().apply { bottomMargin = dp(10) })
@@ -123,8 +123,8 @@ class MainActivity : Activity() {
         val progressCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(15))
-            background = rounded(intArrayOf(Color.rgb(26, 31, 55), Color.rgb(19, 27, 47)), dp(20).toFloat())
-            elevation = dp(2).toFloat()
+            background = rounded(intArrayOf(Color.rgb(23, 28, 27)), dp(8).toFloat())
+            elevation = 0f
         }
         val progressHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -154,7 +154,7 @@ class MainActivity : Activity() {
         val modeCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(15), dp(10), dp(15), dp(10))
-            background = rounded(intArrayOf(Color.rgb(27, 32, 55), Color.rgb(19, 27, 47)), dp(16).toFloat())
+            background = rounded(intArrayOf(Color.rgb(23, 28, 27)), dp(8).toFloat())
         }
         val modeTitle = label("РЕЖИМ ОБРАБОТКИ", 10f, muted, true)
         modeCard.addView(modeTitle)
@@ -382,8 +382,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(15), dp(11), dp(15), dp(11))
             background = rounded(
-                intArrayOf(Color.rgb(34, 39, 67), Color.rgb(22, 30, 52)),
-                dp(17).toFloat()
+                intArrayOf(Color.rgb(23, 28, 27)),
+                dp(7).toFloat()
             )
             elevation = dp(2).toFloat()
             isClickable = true
@@ -392,16 +392,16 @@ class MainActivity : Activity() {
         }
         val icon = TextView(this).apply {
             text = glyph
-            textSize = 20f
+            textSize = 18f
             gravity = Gravity.CENTER
-            setTextColor(if (title.contains("Выбрать")) cyan else Color.rgb(190, 160, 255))
+            setTextColor(if (title.contains("Выбрать")) cyan else Color.rgb(176, 190, 177))
             background = rounded(
-                intArrayOf(Color.argb(42, 139, 119, 255), Color.argb(22, 75, 190, 220)),
-                dp(12).toFloat()
+                intArrayOf(Color.rgb(39, 48, 39)),
+                dp(6).toFloat()
             )
         }
         button.addView(icon, LinearLayout.LayoutParams(dp(42), dp(42)))
-        val caption = label(title, 14f, Color.rgb(245, 246, 255), true).apply {
+        val caption = label(title, 14f, Color.rgb(230, 237, 226), true).apply {
             setPadding(dp(13), 0, dp(4), 0)
         }
         button.addView(caption, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
