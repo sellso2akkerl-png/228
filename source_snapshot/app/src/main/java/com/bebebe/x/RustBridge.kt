@@ -40,6 +40,8 @@ object RustBridge {
 
     external fun nativeWriteDecompilerJava(resultDirectory: String, engine: String, className: String, source: String): String
 
+    external fun nativeCopyDecompilerFallback(resultDirectory: String, relativePath: String): String
+
     external fun nativeCreateRecoveredProject(resultDirectory: String): String
 
     external fun nativeSentinelClassBytes(): ByteArray
