@@ -1719,6 +1719,7 @@ mod tests {
         assert_eq!(types[0].method_rvas, vec![0]);
         assert_eq!(types[0].method_il_sizes, vec![None]);
         assert_eq!(types[0].method_il_prefixes, vec![None]);
+        assert_eq!(types[0].method_il_instructions, vec![None]);
     }
 
     #[test]
@@ -2399,6 +2400,7 @@ pub struct DotNetTypeInfo {
     pub method_rvas: Vec<u32>,
     pub method_il_sizes: Vec<Option<u32>>,
     pub method_il_prefixes: Vec<Option<String>>,
+    pub method_il_instructions: Vec<Option<Vec<String>>>,
 }
 
 fn read_heap_index(bytes: &[u8], offset: usize, width: usize) -> Option<usize> {
@@ -2481,6 +2483,7 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections:
         let mut method_rvas = Vec::new();
         let mut method_il_sizes = Vec::new();
         let mut method_il_prefixes = Vec::new();
+        let mut method_il_instructions = Vec::new();
         let first = method_start.max(1);
         let last = method_end.min(counts[6] as usize + 1);
         if first <= last {
@@ -2495,12 +2498,13 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections:
                         method_rvas.push(method_rva);
                         method_il_sizes.push(read_dotnet_method_body_size(image, sections, method_rva));
                         method_il_prefixes.push(read_dotnet_method_il_prefix(image, sections, method_rva));
+                        method_il_instructions.push(read_dotnet_method_il_prefix(image, sections, method_rva).and_then(|_| decode_dotnet_il_prefix(image, sections, method_rva)));
                         total_methods += 1;
                     }
                 }
             }
         }
-        parsed.push(DotNetTypeInfo { namespace, name, methods, method_rvas, method_il_sizes, method_il_prefixes });
+        parsed.push(DotNetTypeInfo { namespace, name, methods, method_rvas, method_il_sizes, method_il_prefixes, method_il_instructions });
     }
     parsed
 }
@@ -2594,6 +2598,59 @@ fn read_dotnet_method_body_size(image: &[u8], sections: &[PeSection], method_rva
         }
         _ => None,
     }
+}
+
+/// Decodes a bounded prefix of common ECMA-335 IL instructions. Unknown opcodes are
+/// represented as bytes and decoding stops rather than guessing their operand width.
+fn decode_dotnet_il_prefix(image: &[u8], sections: &[PeSection], method_rva: u32) -> Option<Vec<String>> {
+    if method_rva == 0 { return None; }
+    let offset = pe_rva_to_offset(method_rva, sections, image.len())?;
+    let first = *image.get(offset)?;
+    let (header, size) = match first & 3 {
+        2 => (1usize, (first >> 2) as usize),
+        3 => {
+            let flags = read_u16_le(image, offset).ok()?;
+            let dwords = (flags >> 12) as usize;
+            if dwords < 3 || dwords > 15 { return None; }
+            (dwords.checked_mul(4)?, read_u32_le(image, offset.checked_add(4)?).ok()? as usize)
+        }
+        _ => return None,
+    };
+    if size > 1024 * 1024 { return None; }
+    let start = offset.checked_add(header)?;
+    let end = start.checked_add(size)?;
+    let code = image.get(start..end)?;
+    let mut pc = 0usize;
+    let mut out = Vec::new();
+    while pc < code.len() && out.len() < 32 {
+        let at = pc;
+        let op = code[pc]; pc += 1;
+        let (name, operand) = if op == 0xFE {
+            let second = *code.get(pc)?; pc += 1;
+            let name = match second { 0x01=>"ceq",0x02=>"cgt",0x03=>"cgt.un",0x04=>"clt",0x05=>"clt.un",0x0F=>"localloc",0x11=>"endfinally",0x14=>"tail.",0x16=>"constrained.",0x1A=>"rethrow",0x1E=>"readonly.",_=>break };
+            (name, 0usize)
+        } else {
+            let name = match op {
+                0x00=>"nop",0x01=>"break",0x02=>"ldarg.0",0x03=>"ldarg.1",0x04=>"ldarg.2",0x05=>"ldarg.3",
+                0x06=>"ldloc.0",0x07=>"ldloc.1",0x08=>"ldloc.2",0x09=>"ldloc.3",0x0A=>"stloc.0",0x0B=>"stloc.1",0x0C=>"stloc.2",0x0D=>"stloc.3",
+                0x0E=>"ldarg.s",0x0F=>"ldarga.s",0x10=>"starg.s",0x11=>"ldloc.s",0x12=>"ldloca.s",0x13=>"stloc.s",0x14=>"ldnull",0x15=>"ldc.i4.m1",
+                0x16=>"ldc.i4.0",0x17=>"ldc.i4.1",0x18=>"ldc.i4.2",0x19=>"ldc.i4.3",0x1A=>"ldc.i4.4",0x1B=>"ldc.i4.5",0x1C=>"ldc.i4.6",0x1D=>"ldc.i4.7",0x1E=>"ldc.i4.8",
+                0x1F=>"ldc.i4.s",0x20=>"ldc.i4",0x21=>"ldc.i8",0x22=>"ldc.r4",0x23=>"ldc.r8",0x25=>"dup",0x26=>"pop",0x2A=>"ret",
+                0x2B=>"br.s",0x2C=>"brfalse.s",0x2D=>"brtrue.s",0x38=>"br",0x39=>"brfalse",0x3A=>"brtrue",0x45=>"switch",
+                0x6F=>"callvirt",0x70=>"cpobj",0x71=>"ldobj",0x72=>"ldstr",0x73=>"newobj",0x74=>"castclass",0x75=>"isinst",0x7A=>"throw",
+                0x7B=>"ldfld",0x7C=>"ldflda",0x7D=>"stfld",0x7E=>"ldsfld",0x7F=>"ldsflda",0x80=>"stsfld",0x8C=>"box",0x8D=>"newarr",0x8E=>"ldlen",0xA5=>"unbox.any",
+                0xD0=>"ldtoken",0xDC=>"endfinally",0xDD=>"leave",0xDE=>"leave.s",0xFE=>"prefix",_=>break
+            };
+            let n = match op {0x0E..=0x13|0x1F|0x2B..=0x2D|0xDE=>1,0x20|0x38..=0x3A|0x6F..=0x75|0x7B..=0x80|0x8C|0x8D|0xA5|0xD0|0xDD=>4,0x21|0x23=>8,0x22=>4,0x45=>{let count=read_u32_le(code,pc).ok()? as usize; 4usize.checked_add(count.checked_mul(4)?)?},_=>0};
+            (name,n)
+        };
+        let operand_end=pc.checked_add(operand)?;
+        let bytes=code.get(pc..operand_end)?;
+        let rendered=if operand==0 {String::new()} else {bytes.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("")};
+        out.push(if rendered.is_empty(){format!("IL_{at:04X}: {name}")}else{format!("IL_{at:04X}: {name} {rendered}")});
+        pc=operand_end;
+    }
+    Some(out)
 }
 
 /// Reads the CLR metadata root and stream directory without interpreting or executing IL.
