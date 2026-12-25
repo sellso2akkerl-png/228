@@ -473,3 +473,69 @@ pub fn write_protection_report(report: &ProtectionScanReport, mut output: impl W
     }
     Ok(())
 }
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DexHeader {
+    pub version: String,
+    pub checksum: u32,
+    pub file_size: u32,
+    pub header_size: u32,
+    pub endian_tag: u32,
+    pub string_ids_size: u32,
+    pub type_ids_size: u32,
+    pub proto_ids_size: u32,
+    pub field_ids_size: u32,
+    pub method_ids_size: u32,
+    pub class_defs_size: u32,
+    pub data_size: u32,
+}
+
+/// Parses and validates the fixed 0x70-byte DEX header. This does not parse
+/// instructions or infer runtime behavior.
+pub fn parse_dex_header(bytes: &[u8]) -> Result<DexHeader, String> {
+    if bytes.len() < 0x70 { return Err("DEX header is truncated".to_owned()); }
+    if &bytes[0..4] != b"dex\\n" || bytes[7] != 0 {
+        return Err("Invalid DEX magic".to_owned());
+    }
+    if !bytes[4..7].iter().all(|b| b.is_ascii_digit()) {
+        return Err("Invalid DEX version".to_owned());
+    }
+    let read_u32 = |offset: usize| -> u32 {
+        u32::from_le_bytes([bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
+    };
+    let file_size = read_u32(32);
+    let header_size = read_u32(36);
+    let endian_tag = read_u32(40);
+    if header_size != 0x70 { return Err(format!("Unsupported DEX header size: {header_size}")); }
+    if endian_tag != 0x12345678 && endian_tag != 0x78563412 {
+        return Err(format!("Invalid DEX endian tag: 0x{endian_tag:08x}"));
+    }
+    if file_size < header_size || file_size as usize > bytes.len() {
+        return Err("DEX declared file size is outside available data".to_owned());
+    }
+    let checked_section = |size_offset: usize, data_offset: usize, label: &str| -> Result<u32, String> {
+        let count = read_u32(size_offset);
+        let offset = read_u32(data_offset);
+        if count == 0 {
+            if offset != 0 { return Err(format!("DEX {label} offset is nonzero for empty section")); }
+        } else if offset < header_size || offset >= file_size {
+            return Err(format!("DEX {label} section offset is out of bounds"));
+        }
+        Ok(count)
+    };
+    Ok(DexHeader {
+        version: String::from_utf8_lossy(&bytes[4..7]).into_owned(),
+        checksum: read_u32(8),
+        file_size,
+        header_size,
+        endian_tag,
+        string_ids_size: checked_section(56, 60, "string_ids")?,
+        type_ids_size: checked_section(64, 68, "type_ids")?,
+        proto_ids_size: checked_section(72, 76, "proto_ids")?,
+        field_ids_size: checked_section(80, 84, "field_ids")?,
+        method_ids_size: checked_section(88, 92, "method_ids")?,
+        class_defs_size: checked_section(96, 100, "class_defs")?,
+        data_size: read_u32(104),
+    })
+}
