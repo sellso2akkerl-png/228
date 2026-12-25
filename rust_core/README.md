@@ -41,3 +41,15 @@ cargo test
 Android packaging is intentionally not switched over until the native bridge,
 UI, and device-side regression tests are ready. This avoids replacing the
 working APK with an incomplete port.
+
+
+## Android JNI integration
+
+The Android build compiles this crate as `libbebebe_x_core.so` for
+`arm64-v8a`, `armeabi-v7a`, and `x86_64`. The Kotlin
+`RustBridge` exposes a version smoke test and a read-only archive inventory
+entry point. During archive import, the app passes its temporary seekable ZIP
+copy to Rust; the inventory is saved as
+`rust_archive_inventory.json` in the result directory. If native loading or
+inspection fails, the error is recorded and the existing Java processing
+continues. CFR, Vineflower, and Procyon remain the Java decompilers.
