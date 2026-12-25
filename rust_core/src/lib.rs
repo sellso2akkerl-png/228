@@ -1733,6 +1733,16 @@ mod tests {
     }
 
     #[test]
+    fn reads_class_bytes_with_magic_and_size_bounds(){
+        let root=tempfile::tempdir().unwrap();
+        let path=root.path().join("Sample.class");
+        fs::write(&path,[0xCA,0xFE,0xBA,0xBE,0,0,0,52,0,1]).unwrap();
+        assert_eq!(read_class_bytes_bounded(&path).unwrap().len(),10);
+        let invalid=root.path().join("invalid.class");fs::write(&invalid,b"not class").unwrap();
+        assert!(read_class_bytes_bounded(&invalid).is_err());
+    }
+
+    #[test]
     fn creates_valid_minimal_vineflower_sentinel_class() {
         let bytes=minimal_sentinel_class_bytes();
         let parsed=inspect_class_structure(&bytes).unwrap();
