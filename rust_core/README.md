@@ -197,3 +197,9 @@ that cap is reached so internal-link counts are not misread as complete.
 The combined `protection_analysis_report.txt` is assembled by Rust from the
 constant-pool indicator scan and the direct-invocation graph. Kotlin only
 invokes the JNI operation and displays the generated report.
+
+
+Procyon's target CLASS input is read through Rust with a 16 MiB per-file cap,
+JVM magic validation, and a bounded read that also detects a file growing
+during the operation. This prevents the previous unbounded Kotlin
+`readBytes()` path from allocating arbitrarily large class files.
