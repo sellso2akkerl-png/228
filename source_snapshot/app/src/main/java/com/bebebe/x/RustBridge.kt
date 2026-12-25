@@ -13,6 +13,8 @@ object RustBridge {
 
     external fun nativeInspectArchive(archivePath: String): String
 
+    external fun nativeInspectDll(dllPath: String): String
+
     external fun nativeAnalyzeArchive(archivePath: String): String
 
     external fun nativeExtractResources(archivePath: String, outputDirectory: String): String
