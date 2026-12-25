@@ -3794,6 +3794,37 @@ mod resource_extraction_result_validation_tests {
     }
 }
 
+/// Validates and formats the directory analysis response for the Android UI.
+pub fn summarize_directory_analysis(raw_json: &str) -> Result<String, String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid directory analysis report: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|value| value.as_str()) {
+        return Err(error.to_owned());
+    }
+    let summary = report.get("report").and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("Missing directory analysis summary")?;
+    Ok(format!("{summary}\\n\\nЗависимости: dependency_report.txt"))
+}
+
+#[cfg(test)]
+mod directory_analysis_summary_tests {
+    use super::summarize_directory_analysis;
+
+    #[test]
+    fn returns_rust_directory_report() {
+        let summary = summarize_directory_analysis(r#"{"report":"Файлов: 12"}"#).unwrap();
+        assert_eq!(summary, "Файлов: 12\\n\\nЗависимости: dependency_report.txt");
+    }
+
+    #[test]
+    fn rejects_errors_and_missing_report() {
+        assert!(summarize_directory_analysis(r#"{"error":"scan failed"}"#).is_err());
+        assert!(summarize_directory_analysis(r#"{"files":12}"#).is_err());
+        assert!(summarize_directory_analysis("invalid").is_err());
+    }
+}
+
 /// Formats the bounded module inventory result in Rust instead of the Android UI layer.
 pub fn summarize_module_inventory(raw_json: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
@@ -3930,6 +3961,17 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateResourceExtrac
         .map_err(|error| error.to_string()).and_then(|raw| validate_resource_extraction_result(&raw));
     let output = result.map(|count| count.to_string())
         .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDirectoryAnalysis(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string()).and_then(|raw| summarize_directory_analysis(&raw));
+    let output = result.unwrap_or_else(|error| format!("[BEBEBE_RUST_SUMMARY_ERROR] {error}"));
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
 
