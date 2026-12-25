@@ -694,7 +694,25 @@ class MainActivity : Activity() {
             // Failure is recorded but does not block the existing Java decompilation path.
             try {
                 val rustInventory = RustBridge.nativeInspectArchive(archiveCopy.absolutePath)
-                File(destination, "rust_archive_inventory.json").writeText(rustInventory)
+                File(destination, "rust_archive_inventory.json").writeText(
+                    runCatching { JSONObject(rustInventory).toString(2) }.getOrDefault(rustInventory)
+                )
+
+                // Rust performs bounded, read-only JVM CLASS metadata inspection and
+                // heuristic protection indicator scanning. Keep it separate from
+                // the Java decompiler outputs and never block decompilation on errors.
+                try {
+                    val rustAnalysis = RustBridge.nativeAnalyzeArchive(archiveCopy.absolutePath)
+                    File(destination, "rust_class_analysis.json").writeText(
+                        runCatching { JSONObject(rustAnalysis).toString(2) }.getOrDefault(rustAnalysis)
+                    )
+                } catch (analysisError: Throwable) {
+                    val failure = JSONObject().put(
+                        "error",
+                        analysisError.message ?: analysisError.javaClass.simpleName
+                    )
+                    File(destination, "rust_class_analysis.json").writeText(failure.toString(2))
+                }
             } catch (error: Throwable) {
                 val failure = JSONObject().put(
                     "error",
