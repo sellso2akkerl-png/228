@@ -1699,6 +1699,7 @@ mod tests {
         assert_eq!(types[0].name, "Widget");
         assert_eq!(types[0].methods, vec!["Start"]);
         assert_eq!(types[0].method_rvas, vec![0]);
+        assert_eq!(types[0].method_il_sizes, vec![None]);
     }
 
     #[test]
@@ -2377,6 +2378,7 @@ pub struct DotNetTypeInfo {
     pub name: String,
     pub methods: Vec<String>,
     pub method_rvas: Vec<u32>,
+    pub method_il_sizes: Vec<Option<u32>>,
 }
 
 fn read_heap_index(bytes: &[u8], offset: usize, width: usize) -> Option<usize> {
@@ -2396,7 +2398,7 @@ fn heap_string(heap: &[u8], index: usize, limit: usize) -> Option<String> {
 }
 
 /// Reads TypeDef and MethodDef names from bounded ECMA-335 metadata tables.
-fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8]) -> Vec<DotNetTypeInfo> {
+fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections: &[PeSection]) -> Vec<DotNetTypeInfo> {
     if tables.len() < 24 { return Vec::new(); }
     let heap_sizes = tables[6];
     let str_w = if heap_sizes & 1 != 0 { 4 } else { 2 };
@@ -2457,6 +2459,7 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8]) -> Vec<DotNetTypeInfo> 
         if name.is_empty() { continue; }
         let mut methods = Vec::new();
         let mut method_rvas = Vec::new();
+        let mut method_il_sizes = Vec::new();
         let first = method_start.max(1);
         let last = method_end.min(counts[6] as usize + 1);
         if first <= last {
@@ -2466,11 +2469,16 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8]) -> Vec<DotNetTypeInfo> 
                 let Some(method_rva) = read_u32_le(tables, mrow).ok() else { break; };
                 let Some(method_name_idx) = read_heap_index(tables, mrow + method_name_offset, str_w) else { break; };
                 if let Some(method_name) = heap_string(strings, method_name_idx, 512) {
-                    if !method_name.is_empty() { methods.push(method_name); method_rvas.push(method_rva); total_methods += 1; }
+                    if !method_name.is_empty() {
+                        methods.push(method_name);
+                        method_rvas.push(method_rva);
+                        method_il_sizes.push(read_dotnet_method_body_size(image, sections, method_rva));
+                        total_methods += 1;
+                    }
                 }
             }
         }
-        parsed.push(DotNetTypeInfo { namespace, name, methods, method_rvas });
+        parsed.push(DotNetTypeInfo { namespace, name, methods, method_rvas, method_il_sizes });
     }
     parsed
 }
@@ -2512,6 +2520,32 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, String> {
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
+
+
+/// Returns the declared IL code size from a tiny or fat CLR method header.
+/// This reads bytes only; it never executes the method.
+fn read_dotnet_method_body_size(image: &[u8], sections: &[PeSection], method_rva: u32) -> Option<u32> {
+    if method_rva == 0 { return None; }
+    let offset = pe_rva_to_offset(method_rva, sections, image.len())?;
+    let first = *image.get(offset)?;
+    match first & 0x3 {
+        0x2 => Some((first >> 2) as u32),
+        0x3 => {
+            let flags_size = read_u16_le(image, offset).ok()?;
+            let header_dwords = (flags_size >> 12) as usize;
+            if header_dwords < 3 || header_dwords > 15 { return None; }
+            let header_bytes = header_dwords.checked_mul(4)?;
+            offset.checked_add(header_bytes)?.checked_sub(1)?;
+            let code_size = read_u32_le(image, offset + 4).ok()?;
+            if code_size > 1024 * 1024 { return None; }
+            let code_start = offset.checked_add(header_bytes)?;
+            let code_end = code_start.checked_add(code_size as usize)?;
+            if code_end > image.len() { return None; }
+            Some(code_size)
+        }
+        _ => None,
+    }
+}
 
 /// Reads the CLR metadata root and stream directory without interpreting or executing IL.
 fn inspect_dotnet_metadata(bytes: &[u8], sections: &[PeSection], clr_rva: Option<u32>) -> (Option<String>, Vec<String>, Option<String>, Vec<DotNetTypeInfo>) {
@@ -2557,7 +2591,7 @@ fn inspect_dotnet_metadata(bytes: &[u8], sections: &[PeSection], clr_rva: Option
     if let (Some((tables_start, tables_size)), Some((strings_start, strings_size))) = (tables, stream_ranges.get("#Strings").copied()) {
         if tables_size >= 24 && tables_start.checked_add(tables_size).map_or(false, |v| v <= end)
             && strings_start.checked_add(strings_size).map_or(false, |v| v <= end) {
-            dotnet_types = parse_dotnet_type_rows(&bytes[tables_start..tables_start + tables_size], &bytes[strings_start..strings_start + strings_size]);
+            dotnet_types = parse_dotnet_type_rows(&bytes[tables_start..tables_start + tables_size], &bytes[strings_start..strings_start + strings_size], bytes, sections);
             let heap_sizes = bytes[tables_start + 6];
             let valid = u64::from_le_bytes(bytes[tables_start + 8..tables_start + 16].try_into().unwrap());
             let mut rows_cursor = tables_start + 24;
