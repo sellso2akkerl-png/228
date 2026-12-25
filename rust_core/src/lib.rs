@@ -310,9 +310,12 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     }
     let mut method_lines=Vec::new();let mut api_lines=BTreeMap::<String,Vec<String>>::new();
     let mut edge_samples=0usize;
+    let mut second_pass_total=0u64;
     for file in &files{
         let size=match fs::metadata(file){Ok(v)=>v.len(),Err(_)=>continue};
         if size>8*1024*1024{continue;}
+        second_pass_total=second_pass_total.saturating_add(size);
+        if second_pass_total>MAX_TOTAL_UNCOMPRESSED{break;}
         let data=match fs::read(file){Ok(v)=>v,Err(_)=>continue};
         let class=match inspect_class_structure(&data){Ok(v)=>v,Err(_)=>continue};
         for method in &class.methods{
@@ -477,9 +480,12 @@ pub fn analyze_directory_reports(root: &Path) -> Result<DirectoryAnalysisSummary
     let mut packages = std::collections::BTreeSet::new();
     let mut methods = 0usize;
     let mut fields = 0usize;
+    let mut java_bytes = 0u64;
     for path in java_files {
         let meta = match fs::metadata(path) { Ok(v) => v, Err(_) => continue };
         if meta.len() > 5_000_000 { continue; }
+        java_bytes=java_bytes.saturating_add(meta.len());
+        if java_bytes>MAX_TOTAL_UNCOMPRESSED{break;}
         let source = match fs::read_to_string(path) { Ok(v) => v, Err(_) => continue };
         for line in source.lines() {
             let t = line.trim();
@@ -544,6 +550,8 @@ pub fn compare_directories(first: &Path, second: &Path, report_dir: &Path) -> Re
     let a=map_files(first)?; let b=map_files(second)?;
     let added:Vec<_>=b.keys().filter(|k|!a.contains_key(*k)).cloned().collect();
     let removed:Vec<_>=a.keys().filter(|k|!b.contains_key(*k)).cloned().collect();
+    let size_a=a.values().chain(b.values()).try_fold(0u64,|sum,p|fs::metadata(p).ok().map(|m|sum.saturating_add(m.len()))).ok_or("Unable to read comparison file metadata")?;
+    if size_a>MAX_TOTAL_UNCOMPRESSED.saturating_mul(2){return Err("Directory comparison exceeds aggregate input limit".to_owned());}
     let mut changed=Vec::new();
     for (name,pa) in &a { if let Some(pb)=b.get(name) {
         let ma=fs::metadata(pa).map_err(|e|e.to_string())?; let mb=fs::metadata(pb).map_err(|e|e.to_string())?;
@@ -642,6 +650,7 @@ fn decompiler_quality_score(path:&Path)->Result<i64,String>{
     for token in source.split(|ch:char|!ch.is_ascii_alphanumeric()&&ch!='_'){
         if ["class","interface","enum","record"].contains(&token){type_count+=1;}
     }
+    if fs::metadata(path).map_err(|e|e.to_string())?.len()>5*1024*1024{return Err("Java source exceeds 5 MiB scoring limit".to_owned());}
     let lower=source.to_ascii_lowercase();
     let mut warnings=0i64;
     for term in ["decompilation failed","could not load","error decompiling","unsupported feature"]{
@@ -653,11 +662,16 @@ fn decompiler_quality_score(path:&Path)->Result<i64,String>{
 pub fn compare_decompiler_outputs(root:&Path)->Result<serde_json::Value,String>{
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     let mut maps=Vec::<(&str,BTreeMap<String,PathBuf>)>::new();
+    let mut aggregate_java_bytes=0u64;
     for (name,dir) in [("CFR","decompiled"),("Vineflower","decompiled_vineflower"),("Procyon","decompiled_procyon")]{
         let base=root.join(dir);let mut map=BTreeMap::new();
         if base.is_dir(){
             for p in collect_all_files(&base,20_000)?{
                 if p.extension().and_then(|v|v.to_str()).map(|v|v.eq_ignore_ascii_case("java")).unwrap_or(false){
+                    let size=fs::metadata(&p).map(|m|m.len()).unwrap_or(u64::MAX);
+                    if size>5*1024*1024{continue;}
+                    aggregate_java_bytes=aggregate_java_bytes.saturating_add(size);
+                    if aggregate_java_bytes>MAX_TOTAL_UNCOMPRESSED{break;}
                     let rel=p.strip_prefix(&base).map_err(|e|e.to_string())?.to_string_lossy().replace('\\',"/");
                     if is_safe_archive_path(&rel){map.insert(rel,p);}
                 }
@@ -710,11 +724,13 @@ pub fn list_directory_files(root:&Path,extension:&str)->Result<Vec<String>,Strin
 pub fn search_directory_text(root:&Path, query:&str)->Result<Vec<String>,String>{
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     if query.trim().is_empty(){return Err("Search query is empty".to_owned());}
-    let q=query.to_lowercase(); let mut out=Vec::new();
+    let q=query.to_lowercase(); let mut out=Vec::new();let mut total_read=0u64;
     for p in collect_all_files(&root,100_000)? {
         if out.len()>=200 { break; }
         let meta=match fs::metadata(&p){Ok(v)=>v,Err(_)=>continue};
         if meta.len()>2_000_000 {continue;}
+        total_read=total_read.saturating_add(meta.len());
+        if total_read>MAX_TOTAL_UNCOMPRESSED{break;}
         if let Ok(data)=fs::read(&p) {
             if String::from_utf8_lossy(&data).to_lowercase().contains(&q) {
                 out.push(p.strip_prefix(&root).unwrap_or(&p).to_string_lossy().into_owned());
