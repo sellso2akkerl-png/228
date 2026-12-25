@@ -1274,3 +1274,18 @@ pub fn parse_jar_manifest(text: &str) -> JarManifest {
     }
     JarManifest { main_attributes: attributes }
 }
+
+
+// Android JNI smoke-test entry point. Keep the native ABI narrow and stable;
+// archive analysis functions are exposed incrementally after the bridge is verified.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeVersion(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+) -> jni::sys::jstring {
+    match env.new_string("BEBEBE X Rust Core 0.1.0") {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
