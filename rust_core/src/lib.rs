@@ -273,10 +273,10 @@ pub struct ClassGraphSummary{
     pub entry_point_candidates:usize,pub api_families:BTreeMap<String,usize>,
 }
 
-fn csv_quote(value:&str)->String{format!("\"{}\"",value.replace('"',"\\"\\""))}
+fn csv_quote(value:&str)->String{format!("\"{}\"",value.replace('"',"\"\""))}
 
 pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,String>{
-    let mut asm_csv=String::from("file,class_name,major_version,super_name,interfaces,fields,methods,status\\n");
+    let mut asm_csv=String::from("file,class_name,major_version,super_name,interfaces,fields,methods,status\n");
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     if !root.is_dir(){return Err("Analysis directory does not exist".to_owned());}
     let mut files=Vec::new();collect_files_limited(&root,"class",&mut files,20_000)?;
