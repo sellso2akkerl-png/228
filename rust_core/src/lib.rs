@@ -335,6 +335,14 @@ pub struct ClassMethodReference {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ClassFieldInfo {
+    pub name: String,
+    pub descriptor: String,
+    pub access_flags: u16,
+    pub attributes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ClassMethodInfo {
     pub name: String,
     pub descriptor: String,
@@ -349,6 +357,7 @@ pub struct ClassStructureReport {
     pub super_name: Option<String>,
     pub interfaces: Vec<String>,
     pub method_references: Vec<ClassMethodReference>,
+    pub fields: Vec<ClassFieldInfo>,
     pub methods: Vec<ClassMethodInfo>,
     pub fields_count: u16,
     pub methods_count: u16,
@@ -445,23 +454,31 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
         interfaces.push(cp_class_name(&pool, class_u16(bytes, &mut pos)?)?);
     }
     let fields_count = class_u16(bytes, &mut pos)?;
-    let methods_count_pos = {
-        let mut p = pos;
-        for _ in 0..fields_count {
-            let _flags = class_u16(bytes, &mut p)?;
-            let _name = class_u16(bytes, &mut p)?;
-            let _desc = class_u16(bytes, &mut p)?;
-            let attrs = class_u16(bytes, &mut p)?;
-            for _ in 0..attrs {
-                let _attr_name = class_u16(bytes, &mut p)?;
-                let len = u32::from_be_bytes(bytes.get(p..p+4).ok_or("Truncated field attribute")?.try_into().unwrap()) as usize;
-                p = p.checked_add(4).and_then(|v| v.checked_add(len)).ok_or("Field attribute overflow")?;
-                if p > bytes.len() { return Err("Field attribute exceeds CLASS file".to_owned()); }
-            }
+    let mut fields = Vec::with_capacity(fields_count as usize);
+    for _ in 0..fields_count {
+        let access_flags = class_u16(bytes, &mut pos)?;
+        let name_index = class_u16(bytes, &mut pos)?;
+        let descriptor_index = class_u16(bytes, &mut pos)?;
+        let attribute_count = class_u16(bytes, &mut pos)?;
+        let mut attributes = Vec::with_capacity(attribute_count as usize);
+        for _ in 0..attribute_count {
+            let attribute_name = cp_utf8(&pool, class_u16(bytes, &mut pos)?)?;
+            let length_bytes = bytes.get(pos..pos.checked_add(4).ok_or("Field attribute offset overflow")?)
+                .ok_or("Truncated field attribute length")?;
+            let attribute_length = u32::from_be_bytes(length_bytes.try_into().map_err(|_| "Invalid field attribute length")?);
+            pos += 4;
+            let end = pos.checked_add(attribute_length as usize).ok_or("Field attribute length overflow")?;
+            if end > bytes.len() { return Err("Field attribute exceeds CLASS file".to_owned()); }
+            attributes.push(attribute_name);
+            pos = end;
         }
-        p
-    };
-    pos = methods_count_pos;
+        fields.push(ClassFieldInfo {
+            name: cp_utf8(&pool, name_index)?,
+            descriptor: cp_utf8(&pool, descriptor_index)?,
+            access_flags,
+            attributes,
+        });
+    }
     let methods_count = class_u16(bytes, &mut pos)?;
     let mut methods = Vec::with_capacity(methods_count as usize);
     for _ in 0..methods_count {
@@ -520,7 +537,7 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
         }
     }
     Ok(ClassStructureReport {
-        class_name, super_name, interfaces, method_references, methods, fields_count, methods_count,
+        class_name, super_name, interfaces, method_references, fields, methods, fields_count, methods_count,
         class_attributes, major_version,
         limitations: vec![
             "Method names, descriptors and attribute names are structural metadata; Code bytecode is not decoded.".to_owned(),
