@@ -12,4 +12,6 @@ object RustBridge {
     external fun nativeVersion(): String
 
     external fun nativeInspectArchive(archivePath: String): String
+
+    external fun nativeAnalyzeArchive(archivePath: String): String
 }
