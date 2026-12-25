@@ -1542,63 +1542,14 @@ class MainActivity : Activity() {
                 }
                 val reportFile = File(reportDir, "dll_report_${System.currentTimeMillis()}.json")
                 reportFile.writeText(result.toString(2))
-                val architecture = result.optString("machine_name", "не определена")
-                val clr = result.optBoolean("clr_runtime_present", false)
-                val metadataVersion = result.optString("dotnet_metadata_version", "")
-                val moduleName = result.optString("dotnet_module_name", "")
-                val dotnetTypes = result.optJSONArray("dotnet_types")
-                val typeLines = dotnetTypes?.let { array ->
-                    (0 until minOf(array.length(), 12)).mapNotNull { index ->
-                        val item = array.optJSONObject(index) ?: return@mapNotNull null
-                        val namespace = item.optString("namespace", "")
-                        val name = item.optString("name", "")
-                        val methods = item.optJSONArray("methods")
-                        val ilSizes = item.optJSONArray("method_il_sizes")
-                        val ilPrefixes = item.optJSONArray("method_il_prefixes")
-                        val ilInstructions = item.optJSONArray("method_il_instructions")
-                        val methodNames = methods?.let { methodArray ->
-                            (0 until minOf(methodArray.length(), 8)).map { methodIndex ->
-                                val methodName = methodArray.optString(methodIndex)
-                                val ilSize = ilSizes?.opt(methodIndex)
-                                val prefix = ilPrefixes?.opt(methodIndex)
-                                val decoded = ilInstructions?.optJSONArray(methodIndex)
-                                val sizeLabel = if (ilSize is Number) " [IL: $ilSize байт]" else ""
-                                val prefixLabel = if (prefix is String && prefix.isNotBlank()) " {bytes: $prefix}" else ""
-                                val decodedLabel = decoded?.let { lines ->
-                                    (0 until minOf(lines.length(), 6)).joinToString(" | ") { lines.optString(it) }
-                                }.orEmpty()
-                                "$methodName$sizeLabel$prefixLabel" + if (decodedLabel.isBlank()) "" else " {IL: $decodedLabel}"
-                            }
-                        } ?: emptyList()
-                        if (name.isBlank()) null else "• " + (if (namespace.isBlank()) name else "$namespace.$name") +
-                            (if (methodNames.isEmpty()) "" else " — " + methodNames.joinToString())
-                    }
-                } ?: emptyList()
-                val metadataStreams = result.optJSONArray("dotnet_metadata_streams")
-                val metadataStreamNames = metadataStreams?.let { array ->
-                    (0 until array.length()).mapNotNull { index -> array.optString(index).takeIf { it.isNotBlank() } }
-                } ?: emptyList()
-                val sections = result.optJSONArray("sections")?.length() ?: 0
-                val imports = result.optJSONArray("imports")?.length() ?: 0
-                val exports = result.optJSONArray("exports")?.length() ?: 0
-                val message = """
-                    PE / DLL АНАЛИЗ · RUST
-
-                    Файл: ${queryName(uri)}
-                    Архитектура: $architecture
-                    CLR/.NET runtime: ${if (clr) "обнаружен" else "не обнаружен"}
-                    Имя .NET-модуля: ${moduleName.ifBlank { "не найдено" }}
-                    Версия .NET metadata: ${metadataVersion.ifBlank { "не найдена" }}
-                    Потоки metadata: ${metadataStreamNames.joinToString().ifBlank { "не найдены" }}
-                    .NET-типы: ${dotnetTypes?.length() ?: 0}
-                    ${typeLines.joinToString("\\n").ifBlank { "Имена типов/методов не извлечены" }}
-                    Секции: $sections
-                    Библиотеки/импорты: $imports
-                    Экспорты: $exports
-
-                    Это статический анализ PE/.NET metadata. IL — ограниченный разбор поддерживаемых инструкций; неизвестные опкоды пропускаются. Это не исходный C#.
-                    Отчёт JSON сохранён: ${reportFile.absolutePath}
-                """.trimIndent()
+                val message = RustBridge.nativeSummarizeDllReport(
+                    result.toString(),
+                    queryName(uri)
+                )
+                if (message.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
+                    error(message.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
+                }
+                val reportMessage = "$message\nОтчёт JSON сохранён: ${reportFile.absolutePath}"
                 setStatus("Анализ DLL завершён")
                 runOnUiThread { showResult(message) }
             } catch (error: Throwable) {
