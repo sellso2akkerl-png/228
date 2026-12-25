@@ -1206,78 +1206,14 @@ class MainActivity : Activity() {
                 if (bestDir.exists()) bestDir.deleteRecursively()
                 check(bestDir.mkdirs() || bestDir.isDirectory)
 
-                fun javaMap(root: File): Map<String, File> {
-                    if (!root.exists()) return emptyMap()
-                    return root.walkTopDown()
-                        .filter { it.isFile && it.extension.equals("java", true) }
-                        .associateBy { it.relativeTo(root).path.replace(File.separatorChar, '/') }
-                }
+                setStatus("Rust: сравнение качества результатов декомпиляторов…")
+                val comparison = JSONObject(RustBridge.nativeCompareDecompilerOutputs(destination.absolutePath))
+                if (comparison.has("error")) error(comparison.optString("error"))
+                val bestCount = comparison.optInt("best_count")
+                val comparisonRows = comparison.optInt("comparison_rows")
+                val javaCount = filesUnder(javaDir, "java").size
+                updateProgress("Сравнение результатов завершено", comparisonRows, comparisonRows, compareStage)
 
-                fun qualityScore(file: File): Int {
-                    val source = file.readText(Charsets.UTF_8)
-                    val nonEmptyLines = source.lineSequence().count { it.isNotBlank() }
-                    val typeDeclarations = Regex("""\b(class|interface|enum|record)\b""")
-                        .findAll(source).count()
-                    val warningCount = Regex(
-                        """(?i)(decompilation failed|could not load|error decompiling|unsupported feature)"""
-                    ).findAll(source).count()
-                    return nonEmptyLines +
-                        (source.length / 80).coerceAtMost(2000) +
-                        typeDeclarations * 25 -
-                        warningCount * 250
-                }
-
-                val cfrMap = javaMap(javaDir)
-                val vineflowerMap = javaMap(vineflowerDir)
-                val procyonMap = javaMap(procyonDir)
-                val allJavaPaths = (cfrMap.keys + vineflowerMap.keys + procyonMap.keys).toSortedSet()
-                var bestCount = 0
-                var comparisonRows = 0
-
-                val comparisonReport = File(destination, "engine_comparison.csv")
-                comparisonReport.bufferedWriter().use { out ->
-                    out.appendLine("java_path,cfr_score,vineflower_score,procyon_score,selected_engine")
-                    allJavaPaths.forEachIndexed { compareIndex, relative ->
-                        if (compareIndex % 10 == 0 || compareIndex == allJavaPaths.size - 1) {
-                            updateProgress("Сравнение результатов", compareIndex + 1, allJavaPaths.size, compareStage)
-                        }
-                        val candidates = listOf(
-                            "CFR" to cfrMap[relative],
-                            "Vineflower" to vineflowerMap[relative],
-                            "Procyon" to procyonMap[relative]
-                        ).mapNotNull { (engine, file) ->
-                            file?.let {
-                                try {
-                                    Triple(engine, it, qualityScore(it))
-                                } catch (_: Throwable) {
-                                    null
-                                }
-                            }
-                        }
-
-                        if (candidates.isNotEmpty()) {
-                            val winner = candidates.maxByOrNull { it.third }!!
-                            val output = File(bestDir, relative)
-                            output.parentFile?.mkdirs()
-                            winner.second.copyTo(output, overwrite = true)
-                            bestCount++
-
-                            val row = listOf(
-                                relative,
-                                cfrMap[relative]?.let { runCatching { qualityScore(it) }.getOrNull()?.toString() } ?: "",
-                                vineflowerMap[relative]?.let { runCatching { qualityScore(it) }.getOrNull()?.toString() } ?: "",
-                                procyonMap[relative]?.let { runCatching { qualityScore(it) }.getOrNull()?.toString() } ?: "",
-                                winner.first
-                            ).joinToString(",") { value ->
-                                "\"" + value.replace("\"", "\"\"") + "\""
-                            }
-                            out.appendLine(row)
-                            comparisonRows++
-                        }
-                    }
-                }
-
-                val javaCount = javaDir.walkTopDown()
                     .count { it.isFile && it.extension.equals("java", true) }
 
                 runOnUiThread {
