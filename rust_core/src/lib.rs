@@ -604,7 +604,7 @@ mod tests {
     #[test]
     fn parses_method_signatures_and_attribute_metadata() {
         let mut b = vec![0xCA,0xFE,0xBA,0xBE,0,0,0,61,0,16];
-        b.extend_from_slice(&[1,0,4,b'T',b'e',b's',b't]);
+        b.extend_from_slice(&[1,0,4,b'T',b'e',b's',b't']);
         b.extend_from_slice(&[7,0,1]);
         b.extend_from_slice(&[1,0,16]);
         b.extend_from_slice(b"java/lang/Object");
