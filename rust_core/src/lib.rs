@@ -755,6 +755,35 @@ pub fn create_resource_zip(source_dir: &Path, output_file: &Path) -> Result<(usi
     Ok((count, total))
 }
 
+
+pub fn create_directory_zip(source_dir: &Path, output_file: &Path) -> Result<(usize,u64),String> {
+    let root=source_dir.canonicalize().map_err(|e|e.to_string())?;
+    if !root.is_dir(){return Err("Export source is not a directory".to_owned());}
+    let parent=output_file.parent().unwrap_or_else(||Path::new(".")).canonicalize().map_err(|e|e.to_string())?;
+    if parent.starts_with(&root){return Err("ZIP output must be outside source directory".to_owned());}
+    let file=OpenOptions::new().write(true).create_new(true).open(output_file).map_err(|e|format!("Create ZIP output failed: {e}"))?;
+    let mut writer=zip::ZipWriter::new(file);
+    let mut count=0usize; let mut total=0u64;
+    let result=(||->Result<(),String>{
+        for path in collect_all_files(&root,MAX_ENTRIES+1)? {
+            let canonical=path.canonicalize().map_err(|e|e.to_string())?;
+            if !canonical.starts_with(&root) {continue;}
+            let name=canonical.strip_prefix(&root).map_err(|e|e.to_string())?.to_string_lossy().replace('\\',"/");
+            if !is_safe_archive_path(&name){continue;}
+            count+=1;
+            if count>MAX_ENTRIES{return Err("Export exceeds 20,000 files".to_owned());}
+            let mut input=File::open(&canonical).map_err(|e|e.to_string())?;
+            writer.start_file(name.clone(),zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)).map_err(|e|format!("ZIP entry {name}: {e}"))?;
+            let mut buf=[0u8;32768];
+            loop{let n=input.read(&mut buf).map_err(|e|e.to_string())?;if n==0{break;}total=total.saturating_add(n as u64);if total>MAX_TOTAL_UNCOMPRESSED{return Err("Export exceeds 512 MiB".to_owned());}writer.write_all(&buf[..n]).map_err(|e|e.to_string())?;}
+        }
+        Ok(())
+    })();
+    if let Err(e)=result{drop(writer);let _=fs::remove_file(output_file);return Err(e);}
+    writer.finish().map_err(|e|e.to_string())?;
+    Ok((count,total))
+}
+
 pub fn inspect_class_strings(bytes: &[u8], class_name: &str) -> Result<ClassStringReport, String> {
     if bytes.len() < 10 || bytes.get(0..4) != Some(&[0xCA, 0xFE, 0xBA, 0xBE]) {
         return Err("Invalid or truncated JVM CLASS header".to_owned());
@@ -1211,6 +1240,24 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    #[test]
+    fn compares_directories_and_generates_statistics_and_dependency_reports() {
+        let a=tempfile::tempdir().unwrap(); let b=tempfile::tempdir().unwrap(); let out=tempfile::tempdir().unwrap();
+        fs::create_dir_all(a.path().join("pkg")).unwrap(); fs::create_dir_all(b.path().join("pkg")).unwrap();
+        fs::write(a.path().join("pkg/A.class"),b"old").unwrap();
+        fs::write(b.path().join("pkg/A.class"),b"new").unwrap();
+        fs::write(b.path().join("pkg/B.class"),b"added").unwrap();
+        fs::write(b.path().join("Sample.java"),"package demo;\\nclass Sample { void run() {} }").unwrap();
+        let cmp=compare_directories(a.path(),b.path(),out.path()).unwrap();
+        assert_eq!(cmp.added,2); assert_eq!(cmp.changed,0);
+        let stats=analyze_directory_reports(b.path()).unwrap();
+        assert_eq!(stats.class_files,2);
+        assert!(b.path().join("statistics_report.txt").is_file());
+        assert!(b.path().join("dependency_report.txt").is_file());
+        assert_eq!(search_directory_text(b.path(),"Sample").unwrap().len(),1);
+    }
+
     fn creates_zip_with_only_allowlisted_resources() {
         let source = tempfile::tempdir().unwrap();
         fs::create_dir_all(source.path().join("assets")).unwrap();
@@ -2031,7 +2078,21 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeProtectionDirec
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeDirectory(
+pub extern "system" fn 
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCreateDirectoryZip(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    source: jni::objects::JString, output: jni::objects::JString
+) -> jni::sys::jstring {
+    let a=env.get_string(&source).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let b=env.get_string(&output).map(|v|v.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+    let result=a.and_then(|a|b.and_then(|b|create_directory_zip(Path::new(&a),Path::new(&b)))).map(|(files,bytes)|serde_json::json!({"files":files,"bytes":bytes}).to_string());
+    let out=result.unwrap_or_else(|e|serde_json::json!({"error":e}).to_string());
+    match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
+}
+
+Java_com_bebebe_x_RustBridge_nativeAnalyzeDirectory(
     mut env: jni::JNIEnv, _receiver: jni::objects::JObject, root: jni::objects::JString
 ) -> jni::sys::jstring {
     let result = env.get_string(&root).map(|v| v.to_string_lossy().into_owned()).map_err(|e| e.to_string())
