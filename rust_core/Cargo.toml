@@ -1,0 +1,19 @@
+[package]
+name = "bebebe_x_core"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+description = "Rust core for BEBEBE X Android archive inspection"
+
+[lib]
+name = "bebebe_x_core"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+csv = "1.3"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3.14"
