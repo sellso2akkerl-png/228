@@ -2621,353 +2621,45 @@ class MainActivity : Activity() {
     private fun analyzeModuleCategories() {
         val root = resultDir
         if (root == null || !root.isDirectory) {
-            showResult("Сначала выбери архив через «Выбрать APK / JAR / ZIP» и дождись обработки.")
+            showResult("Сначала выбери архив и дождись его обработки.")
             return
         }
 
         Thread {
             try {
-                setStatus("Поиск каталогов JSON и сопоставление Java…")
-
-                data class CatalogItem(
-                    val name: String,
-                    val category: String,
-                    val description: String,
-                    val premium: Boolean,
-                    val hidden: Boolean,
-                    val source: String
-                )
-
-                data class Evidence(
-                    val pathMatches: MutableList<String> = mutableListOf(),
-                    val textMatches: MutableList<String> = mutableListOf()
-                )
-
-                val catalogItems = linkedMapOf<String, CatalogItem>()
-                val jsonFiles = root.walkTopDown()
-                    .filter { it.isFile && it.extension.equals("json", true) }
-                    .take(10000)
-                    .toList()
-                var jsonScanned = 0
-                var jsonOversized = 0
-                var jsonErrors = 0
-
-                fun collectCatalogEntries(value: Any?, source: String, depth: Int) {
-                    if (depth > 24) return
-                    when (value) {
-                        is JSONObject -> {
-                            val name = value.optString("name", "").trim()
-                            val category = value.optString("category", "").trim()
-                            if (name.isNotBlank() && category.isNotBlank() &&
-                                name.length <= 160 && category.length <= 100
-                            ) {
-                                val item = CatalogItem(
-                                    name,
-                                    category,
-                                    value.optString("description", "").trim(),
-                                    value.optBoolean("premium", false),
-                                    value.optBoolean("hidden", false),
-                                    source
-                                )
-                                val key = category.lowercase() + "|" + name.lowercase()
-                                if (!catalogItems.containsKey(key)) catalogItems[key] = item
-                            }
-                            val keys = value.keys()
-                            while (keys.hasNext()) {
-                                val key = keys.next()
-                                collectCatalogEntries(value.opt(key), source, depth + 1)
-                            }
-                        }
-                        is JSONArray -> {
-                            for (i in 0 until value.length()) {
-                                collectCatalogEntries(value.opt(i), source, depth + 1)
-                            }
-                        }
-                    }
+                setStatus("Статическая инвентаризация модулей через Rust…")
+                val nativeResult = RustBridge.nativeAnalyzeModuleInventory(root.absolutePath)
+                val result = JSONObject(nativeResult)
+                if (result.has("error")) {
+                    error(result.optString("error", "Ошибка Rust-инвентаризации"))
                 }
 
-                jsonFiles.forEach { file ->
-                    try {
-                        if (file.length() > 5L * 1024L * 1024L) {
-                            jsonOversized++
-                        } else {
-                            val source = file.relativeTo(root).path.replace('\\', '/')
-                            val jsonText = file.readText()
-                            val parsed: Any = if (jsonText.trimStart().startsWith("[")) {
-                                JSONArray(jsonText)
-                            } else if (jsonText.trimStart().startsWith("{")) {
-                                JSONObject(jsonText)
-                            } else {
-                                throw IllegalArgumentException("JSON root is not an object or array")
-                            }
-                            collectCatalogEntries(parsed, source, 0)
-                            jsonScanned++
-                        }
-                    } catch (_: Exception) {
-                        jsonErrors++
-                    }
-                }
-
-                val sourceDirs = listOf(
-                    File(root, "decompiled"),
-                    File(root, "decompiled_vineflower"),
-                    File(root, "decompiled_procyon")
-                ).filter { it.isDirectory }
-                val javaFiles = sourceDirs.flatMap { dir ->
-                    dir.walkTopDown().filter { it.isFile && it.extension.equals("java", true) }.toList()
-                }.distinctBy { it.absolutePath }.take(20000)
-
-                val evidenceByKey = catalogItems.keys.associateWith { Evidence() }
-                val itemMatchers = catalogItems.map { entry ->
-                    Triple(
-                        entry.key,
-                        entry.value.name.lowercase(),
-                        entry.value.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                    )
-                }
-                val categories = linkedMapOf(
-                    "Combat" to listOf("combat", "killaura", "aimassist", "autoclick", "triggerbot", "velocity", "reach", "critical", "autototem", "antiknockback"),
-                    "Misc" to listOf("misc", "middleclick", "spammer", "macro", "autoreconnect", "chat", "friend", "waypoint"),
-                    "Movement" to listOf("movement", "speed", "flight", "fly", "sprint", "step", "jesus", "strafe", "noslow", "longjump"),
-                    "Player" to listOf("player", "inventory", "scaffold", "autoeat", "fastplace", "nofall", "blink"),
-                    "Render" to listOf("render", "esp", "hud", "nametag", "tracers", "chams", "shader", "overlay", "fullbright"),
-                    "World" to listOf("world", "timer", "weather", "xray", "block", "chunk", "nuker", "scanhud"),
-                    "Exploit" to listOf("exploit", "packet", "crash", "desync", "bypass", "disabler"),
-                    "Utility" to listOf("utility", "config", "module", "command", "setting", "toggle")
-                )
-                val hits = linkedMapOf<String, MutableList<String>>()
-                categories.keys.forEach { hits[it] = mutableListOf() }
-                var scanned = 0
-                var oversized = 0
-                var unreadable = 0
-
-                javaFiles.forEach { file ->
-                    val sourceRoot = sourceDirs.firstOrNull {
-                        file.absolutePath.startsWith(it.absolutePath + File.separator)
-                    }
-                    val relative = sourceRoot?.let {
-                        file.relativeTo(it).path.replace('\\', '/')
-                    } ?: file.name
-                    val pathText = relative.lowercase()
-                    val text = try {
-                        if (file.length() > 2L * 1024L * 1024L) {
-                            oversized++
-                            ""
-                        } else file.readText().take(2 * 1024 * 1024).lowercase()
-                    } catch (_: Exception) {
-                        unreadable++
-                        ""
-                    }
-
-                    if (text.isNotEmpty()) {
-                        val compactPath = pathText.replace(Regex("[^a-z0-9]"), "")
-                        itemMatchers.forEach { matcher ->
-                            val key = matcher.first
-                            val readableName = matcher.second
-                            val compactName = matcher.third
-                            val evidence = evidenceByKey[key]!!
-                            if (compactName.length >= 5 && compactPath.contains(compactName)) {
-                                if (evidence.pathMatches.size < 5 && relative !in evidence.pathMatches) {
-                                    evidence.pathMatches.add(relative)
-                                }
-                            } else if (readableName.length >= 4 && text.contains(readableName)) {
-                                if (evidence.textMatches.size < 5 && relative !in evidence.textMatches) {
-                                    evidence.textMatches.add(relative)
-                                }
-                            }
-                        }
-                    }
-
-                    categories.forEach { (category, words) ->
-                        val matched = words.filter { word ->
-                            val pattern = Regex("(?<![a-z0-9])" + Regex.escape(word) + "(?![a-z0-9])")
-                            pattern.containsMatchIn(pathText) || pattern.containsMatchIn(text)
-                        }
-                        if (matched.isNotEmpty()) {
-                            val line = relative + "  [" + matched.take(4).joinToString() + "]"
-                            val bucket = hits[category]!!
-                            if (bucket.size < 250 && line !in bucket) bucket.add(line)
-                        }
-                    }
-                    scanned++
-                }
-
-                val catalogByCategory = catalogItems.values.groupBy { it.category }
-                    .toSortedMap(String.CASE_INSENSITIVE_ORDER)
-                val matchedByPath = evidenceByKey.values.count { it.pathMatches.isNotEmpty() }
-                val matchedByTextOnly = evidenceByKey.values.count {
-                    it.pathMatches.isEmpty() && it.textMatches.isNotEmpty()
-                }
-                val noEvidence = evidenceByKey.size - matchedByPath - matchedByTextOnly
-                val premiumCount = catalogItems.values.count { it.premium }
-                val hiddenCount = catalogItems.values.count { it.hidden }
-                val noDescriptionCount = catalogItems.values.count { it.description.isBlank() }
-                val duplicateNames = catalogItems.values.groupBy { it.name.lowercase() }
-                    .filterValues { it.size > 1 }
-
-                fun csv(value: String): String =
-                    "\"" + value.replace("\"", "\"\"").replace("\r", " ").replace("\n", " ") + "\""
-
-                fun htmlEscape(value: String): String = value
-                    .replace("&", "&amp;")
-                    .replace("<", "&lt;")
-                    .replace(">", "&gt;")
-                    .replace("\"", "&quot;")
-                    .replace("'", "&#39;")
-
-                val htmlRows = catalogItems.map { (key, item) ->
-                    val evidence = evidenceByKey[key]!!
-                    val status = when {
-                        evidence.pathMatches.isNotEmpty() -> "Совпадение в пути"
-                        evidence.textMatches.isNotEmpty() -> "Упоминание в тексте"
-                        else -> "Нет статического совпадения"
-                    }
-                    val paths = (evidence.pathMatches + evidence.textMatches).distinct()
-                    val flags = listOfNotNull(
-                        if (item.premium) "premium" else null,
-                        if (item.hidden) "hidden" else null
-                    ).joinToString(", ").ifBlank { "обычная запись" }
-                    """<tr data-category="${htmlEscape(item.category.lowercase())}" data-status="${htmlEscape(status)}">
-<td>${htmlEscape(item.category)}</td><td><strong>${htmlEscape(item.name)}</strong><br><small>${htmlEscape(flags)}</small></td>
-<td>${htmlEscape(item.description)}</td><td>${htmlEscape(status)}<br><small>${paths.joinToString("<br>") { htmlEscape(it) }}</small></td>
-<td>${htmlEscape(item.source)}</td></tr>"""
-                }.joinToString("\n")
-
-                val htmlReport = """<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Каталог модулей — BEBEBE X</title>
-<style>
-:root{color-scheme:light dark}body{font:15px system-ui,sans-serif;margin:0;padding:20px;line-height:1.45}
-header{max-width:1200px;margin:auto}h1{font-size:24px}.stats{display:flex;flex-wrap:wrap;gap:12px;margin:18px 0}
-.stat{border:1px solid #8886;border-radius:12px;padding:12px;min-width:120px}.stat b{display:block;font-size:24px}
-.controls{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}input,select{font:inherit;padding:10px;border:1px solid #8888;border-radius:8px}
-input{flex:1;min-width:180px} .table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:850px}
-th,td{text-align:left;vertical-align:top;padding:10px;border-bottom:1px solid #8885}th{position:sticky;top:0;background:Canvas}
-small{opacity:.75}footer{margin-top:20px;opacity:.8}
-</style></head><body><header>
-<h1>Каталог модулей — статическая инвентаризация</h1>
-<p>Данные извлечены из JSON и сопоставлены только по имени с доступными Java-путями и текстом. Это не подтверждает наличие или работоспособность реализации.</p>
-<div class="stats">
-<div class="stat"><b>${catalogItems.size}</b>записей каталога</div>
-<div class="stat"><b>${matchedByPath}</b>совпадений в путях</div>
-<div class="stat"><b>${matchedByTextOnly}</b>текстовых упоминаний</div>
-<div class="stat"><b>${noEvidence}</b>без совпадений</div>
-</div>
-<div class="controls">
-<input id="q" type="search" placeholder="Поиск по названию, описанию или файлу…">
-<select id="cat"><option value="">Все категории</option>${catalogByCategory.keys.joinToString("") { "<option value=\"${htmlEscape(it.lowercase())}\">${htmlEscape(it)}</option>" }}</select>
-<select id="status"><option value="">Все статусы</option><option>Совпадение в пути</option><option>Упоминание в тексте</option><option>Нет статического совпадения</option></select>
-</div>
-<p id="count"></p><div class="table-wrap"><table><thead><tr><th>Категория</th><th>Модуль</th><th>Описание из каталога</th><th>Статическое сопоставление</th><th>JSON-источник</th></tr></thead>
-<tbody id="rows">${htmlRows}</tbody></table></div>
-<footer>Ограничения: обфускация, динамическая регистрация и отличающиеся имена могут скрывать связи. Отсутствие совпадений не доказывает отсутствие функции.</footer>
-</header><script>
-const q=document.getElementById('q'),cat=document.getElementById('cat'),status=document.getElementById('status'),rows=[...document.querySelectorAll('#rows tr')],count=document.getElementById('count');
-function apply(){let n=0;for(const r of rows){const ok=(!cat.value||r.dataset.category===cat.value)&&(!status.value||r.dataset.status===status.value)&&(!q.value||r.innerText.toLowerCase().includes(q.value.toLowerCase()));r.hidden=!ok;if(ok)n++;}count.textContent='Показано: '+n+' из '+rows.length;}
-[q,cat,status].forEach(x=>x.addEventListener('input',apply));apply();
-</script></body></html>"""
-                File(root, "module_inventory.html").writeText(htmlReport)
-
-                val csvFile = File(root, "module_inventory.csv")
-                csvFile.bufferedWriter().use { writer ->
-                    writer.appendLine("category,name,premium,hidden,description,catalog_source,evidence_status,evidence_files")
-                    catalogItems.forEach { (key, item) ->
-                        val evidence = evidenceByKey[key]!!
-                        val statusText = when {
-                            evidence.pathMatches.isNotEmpty() -> "path_name_match"
-                            evidence.textMatches.isNotEmpty() -> "java_text_mention"
-                            else -> "no_static_match"
-                        }
-                        val paths = (evidence.pathMatches + evidence.textMatches).distinct().joinToString("; ")
-                        writer.appendLine(
-                            listOf(
-                                item.category,
-                                item.name,
-                                item.premium.toString(),
-                                item.hidden.toString(),
-                                item.description,
-                                item.source,
-                                statusText,
-                                paths
-                            ).joinToString(",") { csv(it) }
-                        )
-                    }
-                }
-
-                val report = buildString {
-                    appendLine("ПОИСК КАТЕГОРИЙ МОДУЛЕЙ — СТАТИЧЕСКИЙ ОТЧЁТ")
+                val total = result.optInt("catalog_items", 0)
+                val pathMatches = result.optInt("matched_by_path", 0)
+                val textMatches = result.optInt("matched_by_text_only", 0)
+                val noEvidence = result.optInt("no_evidence", 0)
+                val jsonScanned = result.optInt("json_scanned", 0)
+                val javaScanned = result.optInt("java_scanned", 0)
+                val summary = buildString {
+                    appendLine("СТАТИЧЕСКАЯ ИНВЕНТАРИЗАЦИЯ МОДУЛЕЙ · RUST CORE")
                     appendLine()
-                    appendLine("=== СТРУКТУРНЫЕ КАТАЛОГИ JSON ===")
-                    appendLine("Просмотрено JSON-файлов: " + jsonScanned)
-                    appendLine("Пропущено крупных JSON-файлов: " + jsonOversized)
-                    appendLine("Файлов с ошибкой чтения/JSON: " + jsonErrors)
-                    appendLine("Найдено уникальных записей name + category: " + catalogItems.size)
-                    appendLine("Записи JSON показывают метаданные каталога, но не подтверждают наличие реализации в байткоде.")
-                    appendLine("Premium-записей: " + premiumCount + "; hidden-записей: " + hiddenCount)
-                    appendLine("Записей без описания: " + noDescriptionCount)
-                    appendLine("Повторяющихся имён в разных категориях: " + duplicateNames.size)
-                    duplicateNames.forEach { (name, entries) ->
-                        appendLine("  Дубликат имени '" + name + "': " + entries.joinToString { it.category })
-                    }
-                    if (catalogByCategory.isEmpty()) {
-                        appendLine("Структурные записи с полями name и category не найдены.")
-                    } else {
-                        catalogByCategory.forEach { (category, entries) ->
-                            appendLine()
-                            appendLine("--- " + category + " (" + entries.size + ") ---")
-                            entries.forEach { item ->
-                                val key = item.category.lowercase() + "|" + item.name.lowercase()
-                                val evidence = evidenceByKey[key]!!
-                                val statusText = when {
-                                    evidence.pathMatches.isNotEmpty() -> "Найдено имя в пути"
-                                    evidence.textMatches.isNotEmpty() -> "Найдено упоминание в Java"
-                                    else -> "Связь с Java не найдена"
-                                }
-                                val flags = mutableListOf<String>()
-                                if (item.premium) flags.add("premium")
-                                if (item.hidden) flags.add("hidden")
-                                appendLine("• " + item.name + " [" + flags.joinToString().ifBlank { "обычная запись" } + "]")
-                                if (item.description.isNotBlank()) appendLine("  " + item.description.take(400))
-                                appendLine("  Сопоставление: " + statusText)
-                                evidence.pathMatches.forEach { appendLine("    Путь: " + it) }
-                                evidence.textMatches.forEach { appendLine("    Упоминание: " + it) }
-                                appendLine("  Источник каталога: " + item.source)
-                            }
-                        }
-                    }
+                    appendLine("Записей каталога: $total")
+                    appendLine("JSON-файлов просмотрено: $jsonScanned")
+                    appendLine("Java-файлов просмотрено: $javaScanned")
+                    appendLine("Совпадений в путях: $pathMatches")
+                    appendLine("Текстовых упоминаний: $textMatches")
+                    appendLine("Без статических совпадений: $noEvidence")
                     appendLine()
-                    appendLine("=== СВОДКА СОПОСТАВЛЕНИЯ ===")
-                    appendLine("Имя модуля найдено в пути Java-файла: " + matchedByPath)
-                    appendLine("Имя упоминается только в тексте Java: " + matchedByTextOnly)
-                    appendLine("Статических совпадений не найдено: " + noEvidence)
-                    appendLine("Совпадение имени — только признак связи, не доказательство работающей реализации.")
-                    appendLine("Обфускация, динамическая регистрация и отличающиеся имена могут давать ложноотрицательные результаты.")
-                    appendLine()
-                    appendLine("=== ЭВРИСТИЧЕСКИЙ ПОИСК ПО JAVA ===")
-                    appendLine("Просмотрено Java-файлов: " + scanned)
-                    appendLine("Пропущено крупных файлов: " + oversized)
-                    appendLine("Файлов с ошибкой чтения: " + unreadable)
-                    appendLine("Совпадения — подсказки по именам и тексту, а не доказательство наличия модуля.")
-                    categories.keys.forEach { category ->
-                        appendLine()
-                        appendLine("=== " + category + " (" + hits[category]!!.size + ") ===")
-                        if (hits[category]!!.isEmpty()) appendLine("Совпадений не найдено.")
-                        else hits[category]!!.forEach { appendLine(it) }
-                    }
-                    appendLine()
-                    appendLine("Дополнительные файлы: module_inventory.csv и module_inventory.html")
-                    appendLine("CSV предназначен для таблиц; HTML содержит поиск и фильтры по каталогу и статусу совпадений.")
+                    appendLine("Созданы module_categories_report.txt, module_inventory.csv и module_inventory.html.")
+                    appendLine("Совпадения по именам не доказывают наличие или работоспособность реализации.")
                 }
-                File(root, "module_categories_report.txt").writeText(report)
-                finishProgress("Поиск категорий завершён")
-                setStatus("Отчёт, сопоставление и CSV созданы")
-                showResult(
-                    report + "\n\nФайлы: module_categories_report.txt, module_inventory.csv и module_inventory.html. Все попадут в общий ZIP-экспорт."
-                )
+                finishProgress("Инвентаризация модулей завершена")
+                setStatus("Отчёты каталога созданы Rust-ядром")
+                showResult(summary)
                 runOnUiThread { exportButton.isEnabled = true }
-            } catch (e: Exception) {
-                setStatus("Ошибка поиска категорий")
-                showResult("Не удалось выполнить поиск категорий: " + e.message)
+            } catch (error: Throwable) {
+                setStatus("Ошибка Rust-инвентаризации")
+                showResult("Не удалось выполнить инвентаризацию модулей: " + (error.message ?: error.javaClass.simpleName))
             }
         }.start()
     }
