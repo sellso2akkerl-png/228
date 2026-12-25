@@ -993,6 +993,18 @@ pub fn create_directory_zip(source_dir: &Path, output_file: &Path) -> Result<(us
     Ok((count,total))
 }
 
+
+pub fn minimal_sentinel_class_bytes()->Vec<u8>{
+    let mut out=vec![0xCA,0xFE,0xBA,0xBE,0,0,0,52,0,5];
+    let name="bebebe/internal/MissingClassSentinel";
+    out.push(1);out.extend_from_slice(&(name.len() as u16).to_be_bytes());out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(&[7,0,1]);
+    let object="java/lang/Object";
+    out.push(1);out.extend_from_slice(&(object.len() as u16).to_be_bytes());out.extend_from_slice(object.as_bytes());
+    out.extend_from_slice(&[7,0,3,0,1,0,2,0,4,0,0,0,0,0,0]);
+    out
+}
+
 pub fn inspect_class_strings(bytes: &[u8], class_name: &str) -> Result<ClassStringReport, String> {
     if bytes.len() < 10 || bytes.get(0..4) != Some(&[0xCA, 0xFE, 0xBA, 0xBE]) {
         return Err("Invalid or truncated JVM CLASS header".to_owned());
@@ -2430,6 +2442,27 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeProtectionDirec
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
 
+
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSentinelClassBytes(
+    env: jni::JNIEnv, _receiver: jni::objects::JObject
+) -> jni::sys::jbyteArray {
+    let bytes=minimal_sentinel_class_bytes();
+    match env.byte_array_from_slice(&bytes){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeClassName(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, input: jni::objects::JByteArray
+) -> jni::sys::jstring {
+    let result=env.convert_byte_array(input).map_err(|e|e.to_string())
+        .and_then(|bytes|inspect_class_structure(&bytes).map(|v|v.class_name));
+    let out=result.unwrap_or_else(|e|format!("ERROR:{e}"));
+    match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
+}
 
 #[cfg(target_os = "android")]
 #[no_mangle]
