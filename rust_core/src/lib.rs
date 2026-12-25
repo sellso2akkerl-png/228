@@ -4161,6 +4161,18 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDecompilerCom
 
 #[cfg(target_os = "android")]
 #[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateClassIndexResult(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string()).and_then(|raw| validate_class_index_result(&raw));
+    let output = result.map(|(files, bytes)| format!("{files},{bytes}"))
+        .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
 pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDirectoryComparison(
     mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
 ) -> jni::sys::jstring {
