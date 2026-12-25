@@ -325,9 +325,9 @@ pub fn scan_class_directory_protection(root: &Path) -> Result<ProtectionScanRepo
         category: "obfuscated_class_names".to_owned(),
         matching_classes: obfuscated_names, matched_strings: Vec::new(),
     });
-    let mut output = String::new();
+    let mut output = Vec::new();
     write_protection_report(&report, &mut output)?;
-    output.push_str(&format!("\\nShort/ambiguous CLASS filenames: {}\\n", obfuscated_names));
+    output.extend_from_slice(format!("\\nShort/ambiguous CLASS filenames: {}\\n", obfuscated_names).as_bytes());
     fs::write(root.join("protection_rust_report.txt"), output).map_err(|e| e.to_string())?;
     Ok(report)
 }
