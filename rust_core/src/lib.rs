@@ -1038,17 +1038,22 @@ fn scan_code_invocations(code:&[u8],pool:&[CpItem])->Vec<ClassMethodReference>{
             0xaa=>{
                 let pad=(4-((pc+1)%4))%4;let base=pc+1+pad;
                 if base+12>code.len(){break;}
-                let low=i32::from_be_bytes(code[base+4..base+8].try_into().unwrap());
-                let high=i32::from_be_bytes(code[base+8..base+12].try_into().unwrap());
-                if high<low{break;}
-                1+pad+12+(high-low+1) as usize*4
+                let low=i32::from_be_bytes(code[base+4..base+8].try_into().unwrap()) as i64;
+                let high=i32::from_be_bytes(code[base+8..base+12].try_into().unwrap()) as i64;
+                let entries=high-low+1;
+                if entries<=0 {break;}
+                let Some(table_bytes)=usize::try_from(entries).ok().and_then(|v|v.checked_mul(4)) else {break;};
+                let Some(total)=1usize.checked_add(pad).and_then(|v|v.checked_add(12)).and_then(|v|v.checked_add(table_bytes)) else {break;};
+                total
             }
             0xab=>{
                 let pad=(4-((pc+1)%4))%4;let base=pc+1+pad;
                 if base+8>code.len(){break;}
                 let pairs=i32::from_be_bytes(code[base+4..base+8].try_into().unwrap());
                 if pairs<0{break;}
-                1+pad+8+pairs as usize*8
+                let Some(pair_bytes)=usize::try_from(pairs).ok().and_then(|v|v.checked_mul(8)) else {break;};
+                let Some(total)=1usize.checked_add(pad).and_then(|v|v.checked_add(8)).and_then(|v|v.checked_add(pair_bytes)) else {break;};
+                total
             }
             0xc4=>{
                 if pc+1>=code.len(){break;}
