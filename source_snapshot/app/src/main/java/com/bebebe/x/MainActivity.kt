@@ -1648,8 +1648,10 @@ class MainActivity : Activity() {
                 if (resultJson.has("error")) {
                     error(resultJson.optString("error", "Ошибка Rust-упаковки"))
                 }
-                val files = resultJson.optInt("files", 0)
-                val bytes = resultJson.optLong("bytes", 0L)
+                val summary = RustBridge.nativeSummarizeResourceExport(nativeResult)
+                if (summary.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
+                    error(summary.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
+                }
                 require(nativeZip.isFile && nativeZip.length() > 0L) { "Rust не создал ZIP-файл" }
                 val output = contentResolver.openOutputStream(uri)
                     ?: error("Не удалось создать ZIP в выбранном месте")
@@ -1658,11 +1660,7 @@ class MainActivity : Activity() {
                 }
                 finishProgress("Экспорт ресурсов завершён")
                 setStatus("ZIP с ресурсами упакован Rust-ядром и сохранён")
-                showResult(
-                    "ЭКСПОРТ РЕСУРСОВ ЗАВЕРШЁН · RUST CORE\\n\\n" +
-                    "Файлов: $files\\nОбъём исходных данных: ${bytes / 1024} КБ\\n" +
-                    "ZIP сохранён. Исполняемые файлы не включались."
-                )
+                showResult(summary)
             } catch (e: Exception) {
                 setStatus("Ошибка экспорта ресурсов")
                 showResult("Не удалось сохранить ZIP ресурсов: ${e.message}")
