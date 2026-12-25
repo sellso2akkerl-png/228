@@ -3741,15 +3741,15 @@ mod directory_export_summary_tests {
 
     #[test]
     fn formats_directory_export_counts() {
-        let output = summarize_directory_export(r#"{\"files\":7,\"bytes\":3145728}"#).unwrap();
+        let output = summarize_directory_export(r#"{"files":7,"bytes":3145728}"#).unwrap();
         assert!(output.contains("Файлов в ZIP: 7"));
         assert!(output.contains("Записано данных: 3 МБ"));
     }
 
     #[test]
     fn rejects_directory_export_errors_and_missing_fields() {
-        assert!(summarize_directory_export(r#"{\"error\":\"zip failed\"}"#).is_err());
-        assert!(summarize_directory_export(r#"{\"files\":7}"#).is_err());
+        assert!(summarize_directory_export(r#"{"error":"zip failed"}"#).is_err());
+        assert!(summarize_directory_export(r#"{"files":7}"#).is_err());
         assert!(summarize_directory_export("not json").is_err());
     }
 }
