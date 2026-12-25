@@ -306,7 +306,7 @@ fn add_resource_directory_to_zip(
         let canonical = path.canonicalize().map_err(|e| e.to_string())?;
         if !canonical.starts_with(root) { return Err("Resource path escapes export directory".to_owned()); }
         let relative = path.strip_prefix(root).map_err(|e| e.to_string())?;
-        let name = relative.to_string_lossy().replace('\\\\', "/");
+        let name = relative.to_string_lossy().replace('\\', "/");
         if !is_safe_archive_path(&name) || !is_allowed_resource(&name) { continue; }
         *count += 1;
         if *count > MAX_ENTRIES { return Err("Resource export exceeds 20,000 files".to_owned()); }
