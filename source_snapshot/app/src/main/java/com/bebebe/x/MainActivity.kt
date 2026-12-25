@@ -640,11 +640,12 @@ class MainActivity : Activity() {
             require(archiveCopy.length() >= 22L) { "Файл слишком мал или не является ZIP/JAR/APK" }
 
             setStatus("Rust: безопасное извлечение архива…")
-            val extraction = JSONObject(
-                RustBridge.nativeExtractArchive(archiveCopy.absolutePath, destination.absolutePath)
-            )
-            if (extraction.has("error")) error(extraction.optString("error"))
-            val count = extraction.optInt("files", 0)
+            val extraction = RustBridge.nativeExtractArchive(archiveCopy.absolutePath, destination.absolutePath)
+            val validatedCount = RustBridge.nativeValidateArchiveExtraction(extraction)
+            if (validatedCount.startsWith("[BEBEBE_RUST_VALIDATION_ERROR]")) {
+                error(validatedCount.removePrefix("[BEBEBE_RUST_VALIDATION_ERROR]").trim())
+            }
+            val count = validatedCount.toIntOrNull() ?: error("Rust вернул некорректное число извлечённых файлов")
             onProgress?.invoke(1, 1)
 
             try {
