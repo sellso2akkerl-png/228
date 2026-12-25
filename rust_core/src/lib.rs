@@ -1673,6 +1673,14 @@ mod tests {
         image[0x21..0x26].copy_from_slice(&[0x16, 0x2A, 0x00, 0x00, 0x00]);
         assert_eq!(read_dotnet_method_il_prefix(&image, &[section.clone()], 0x2000).as_deref(), Some("16 2A"));
         assert_eq!(decode_dotnet_il_prefix(&image, &[section.clone()], 0x2000, &[]).unwrap(), vec!["IL_0000: ldc.i4.0", "IL_0001: ret"]);
+        // A MethodDef token operand should resolve to the bounded metadata name.
+        image[0x40] = (6 << 2) | 0x2;
+        image[0x41..0x47].copy_from_slice(&[0x28, 0x01, 0x00, 0x00, 0x06, 0x2A]);
+        let names = vec![None, Some("TargetMethod".to_owned())];
+        assert_eq!(
+            decode_dotnet_il_prefix(&image, &[section.clone()], 0x2020, &names).unwrap(),
+            vec!["IL_0000: call 0x06000001 (TargetMethod)", "IL_0005: ret"]
+        );
         image[0x30..0x32].copy_from_slice(&(3u16 << 12 | 0x3).to_le_bytes());
         image[0x34..0x38].copy_from_slice(&7u32.to_le_bytes());
         assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2010), Some(7));
