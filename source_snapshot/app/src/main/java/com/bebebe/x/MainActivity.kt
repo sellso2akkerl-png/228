@@ -233,6 +233,18 @@ class MainActivity : Activity() {
             showStatistics()
         }
 
+        addButton(content, "Проверить Rust-ядро") {
+            try {
+                val version = RustBridge.nativeVersion()
+                log.append("\\nRust JNI: $version")
+                Toast.makeText(this, "Rust-ядро подключено", Toast.LENGTH_SHORT).show()
+            } catch (error: Throwable) {
+                val message = error.message ?: error.javaClass.simpleName
+                log.append("\\nRust JNI недоступен: $message")
+                Toast.makeText(this, "Ошибка загрузки Rust-ядра", Toast.LENGTH_LONG).show()
+            }
+        }
+
         addButton(content, "Анализ защиты · без блокировки обработки") {
             analyzeProtection()
         }
