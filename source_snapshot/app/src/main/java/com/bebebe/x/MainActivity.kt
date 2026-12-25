@@ -612,117 +612,50 @@ class MainActivity : Activity() {
         destination: File,
         onProgress: ((Int, Int) -> Unit)? = null
     ): Int {
-        if (destination.exists()) {
-            check(destination.deleteRecursively()) {
-                "Не удалось очистить папку"
-            }
-        }
-        check(destination.mkdirs() || destination.isDirectory)
-
-        // Copy the provider stream to a seekable file first. ZipFile reads the
-        // central directory and is more reliable for APK/JAR/ZIP providers.
         val archiveCopy = File(cacheDir, "bebebe_import_${System.currentTimeMillis()}.zip")
         try {
+            if (destination.exists()) {
+                check(destination.deleteRecursively()) { "Не удалось очистить папку" }
+            }
+            check(destination.mkdirs() || destination.isDirectory)
             val raw = contentResolver.openInputStream(uri)
                 ?: error("Не удалось открыть выбранный файл")
             raw.use { input ->
-                FileOutputStream(archiveCopy).use { output ->
-                    input.copyTo(output)
-                }
+                FileOutputStream(archiveCopy).use { output -> input.copyTo(output) }
             }
+            require(archiveCopy.length() >= 22L) { "Файл слишком мал или не является ZIP/JAR/APK" }
 
-            require(archiveCopy.length() >= 22L) {
-                "Файл слишком мал или не является ZIP/JAR/APK"
-            }
+            setStatus("Rust: безопасное извлечение архива…")
+            val extraction = JSONObject(
+                RustBridge.nativeExtractArchive(archiveCopy.absolutePath, destination.absolutePath)
+            )
+            if (extraction.has("error")) error(extraction.optString("error"))
+            val count = extraction.optInt("files", 0)
+            onProgress?.invoke(1, 1)
 
-            var count = 0
-            var totalBytes = 0L
-            ZipFile(archiveCopy).use { zip ->
-                val entries = zip.entries()
-                val totalEntries = zip.size().coerceAtLeast(1)
-                var completedEntries = 0
-                while (entries.hasMoreElements()) {
-                    val entry = entries.nextElement()
-                    val safe = safePath(entry.name)
-                    if (safe == null) {
-                        completedEntries++
-                        onProgress?.invoke(completedEntries, totalEntries)
-                        continue
-                    }
-
-                    val output = File(destination, safe)
-                    check(
-                        output.canonicalPath.startsWith(
-                            destination.canonicalPath + File.separator
-                        )
-                    ) {
-                        "Недопустимый путь в архиве"
-                    }
-
-                    if (entry.isDirectory) {
-                        check(output.mkdirs() || output.isDirectory)
-                        completedEntries++
-                        onProgress?.invoke(completedEntries, totalEntries)
-                        continue
-                    }
-
-                    check(output.parentFile?.let {
-                        it.mkdirs() || it.isDirectory
-                    } ?: false)
-
-                    zip.getInputStream(entry).use { input ->
-                        FileOutputStream(output).use { stream ->
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                totalBytes += n
-                                require(totalBytes <= MAX_BYTES) {
-                                    "Превышен лимит 512 МБ"
-                                }
-                                stream.write(buffer, 0, n)
-                            }
-                        }
-                    }
-                    count++
-                    completedEntries++
-                    onProgress?.invoke(completedEntries, totalEntries)
-                }
-            }
-
-            // Run the Rust inventory against the original seekable archive before cleanup.
-            // Failure is recorded but does not block the existing Java decompilation path.
             try {
-                val rustInventory = RustBridge.nativeInspectArchive(archiveCopy.absolutePath)
+                val inventory = RustBridge.nativeInspectArchive(archiveCopy.absolutePath)
                 File(destination, "rust_archive_inventory.json").writeText(
-                    runCatching { JSONObject(rustInventory).toString(2) }.getOrDefault(rustInventory)
+                    runCatching { JSONObject(inventory).toString(2) }.getOrDefault(inventory)
                 )
-
-                // Rust performs bounded, read-only JVM CLASS metadata inspection and
-                // heuristic protection indicator scanning. Keep it separate from
-                // the Java decompiler outputs and never block decompilation on errors.
                 try {
-                    val rustAnalysis = RustBridge.nativeAnalyzeArchive(archiveCopy.absolutePath)
+                    val analysis = RustBridge.nativeAnalyzeArchive(archiveCopy.absolutePath)
                     File(destination, "rust_class_analysis.json").writeText(
-                        runCatching { JSONObject(rustAnalysis).toString(2) }.getOrDefault(rustAnalysis)
+                        runCatching { JSONObject(analysis).toString(2) }.getOrDefault(analysis)
                     )
-                } catch (analysisError: Throwable) {
-                    val failure = JSONObject().put(
-                        "error",
-                        analysisError.message ?: analysisError.javaClass.simpleName
+                } catch (error: Throwable) {
+                    File(destination, "rust_class_analysis.json").writeText(
+                        JSONObject().put("error", error.message ?: error.javaClass.simpleName).toString(2)
                     )
-                    File(destination, "rust_class_analysis.json").writeText(failure.toString(2))
                 }
             } catch (error: Throwable) {
-                val failure = JSONObject().put(
-                    "error",
-                    error.message ?: error.javaClass.simpleName
+                File(destination, "rust_archive_inventory.json").writeText(
+                    JSONObject().put("error", error.message ?: error.javaClass.simpleName).toString(2)
                 )
-                File(destination, "rust_archive_inventory.json").writeText(failure.toString(2))
             }
 
             require(count > 0) {
-                "В выбранном файле не найдено записей ZIP. Проверь, что выбран именно исходный .jar/.apk/.zip, а не ярлык или пустой файл."
+                "В выбранном файле не найдено записей ZIP. Проверь, что выбран исходный .jar/.apk/.zip."
             }
             return count
         } catch (e: Exception) {
