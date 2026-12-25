@@ -1698,6 +1698,7 @@ mod tests {
         assert_eq!(types[0].namespace, "Demo");
         assert_eq!(types[0].name, "Widget");
         assert_eq!(types[0].methods, vec!["Start"]);
+        assert_eq!(types[0].method_rvas, vec![0]);
     }
 
     #[test]
@@ -2375,6 +2376,7 @@ pub struct DotNetTypeInfo {
     pub namespace: String,
     pub name: String,
     pub methods: Vec<String>,
+    pub method_rvas: Vec<u32>,
 }
 
 fn read_heap_index(bytes: &[u8], offset: usize, width: usize) -> Option<usize> {
@@ -2454,19 +2456,21 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8]) -> Vec<DotNetTypeInfo> 
         let Some(namespace) = heap_string(strings, ns_idx, 512) else { continue; };
         if name.is_empty() { continue; }
         let mut methods = Vec::new();
+        let mut method_rvas = Vec::new();
         let first = method_start.max(1);
         let last = method_end.min(counts[6] as usize + 1);
         if first <= last {
             for method_index in first..last {
                 if methods.len() >= 64 || total_methods >= 2048 { break; }
                 let mrow = offsets[6] + (method_index - 1) * method_row;
+                let Some(method_rva) = read_u32_le(tables, mrow).ok() else { break; };
                 let Some(method_name_idx) = read_heap_index(tables, mrow + method_name_offset, str_w) else { break; };
                 if let Some(method_name) = heap_string(strings, method_name_idx, 512) {
-                    if !method_name.is_empty() { methods.push(method_name); total_methods += 1; }
+                    if !method_name.is_empty() { methods.push(method_name); method_rvas.push(method_rva); total_methods += 1; }
                 }
             }
         }
-        parsed.push(DotNetTypeInfo { namespace, name, methods });
+        parsed.push(DotNetTypeInfo { namespace, name, methods, method_rvas });
     }
     parsed
 }
