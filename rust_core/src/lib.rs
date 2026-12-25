@@ -1662,6 +1662,45 @@ mod tests {
     }
 
     #[test]
+    fn extracts_dotnet_type_and_method_names_from_metadata_tables() {
+        let mut strings = vec![0u8];
+        let module_name = strings.len(); strings.extend_from_slice(b"Sample.dll\0");
+        let namespace = strings.len(); strings.extend_from_slice(b"Demo\0");
+        let type_name = strings.len(); strings.extend_from_slice(b"Widget\0");
+        let method_name = strings.len(); strings.extend_from_slice(b"Start\0");
+        let mut tables = vec![0u8; 24];
+        tables[4] = 2; // metadata tables major version
+        tables[8..16].copy_from_slice(&((1u64 << 0) | (1u64 << 2) | (1u64 << 6)).to_le_bytes());
+        tables.extend_from_slice(&1u32.to_le_bytes()); // Module rows
+        tables.extend_from_slice(&1u32.to_le_bytes()); // TypeDef rows
+        tables.extend_from_slice(&1u32.to_le_bytes()); // MethodDef rows
+        // Module: Generation, Name, Mvid, EncId, EncBaseId
+        tables.extend_from_slice(&0u16.to_le_bytes());
+        tables.extend_from_slice(&(module_name as u16).to_le_bytes());
+        tables.extend_from_slice(&[0u8; 6]);
+        // TypeDef: Flags, Name, Namespace, Extends, FieldList, MethodList
+        tables.extend_from_slice(&0u32.to_le_bytes());
+        tables.extend_from_slice(&(type_name as u16).to_le_bytes());
+        tables.extend_from_slice(&(namespace as u16).to_le_bytes());
+        tables.extend_from_slice(&0u16.to_le_bytes());
+        tables.extend_from_slice(&1u16.to_le_bytes());
+        tables.extend_from_slice(&1u16.to_le_bytes());
+        // MethodDef: RVA, ImplFlags, Flags, Name, Signature, ParamList
+        tables.extend_from_slice(&0u32.to_le_bytes());
+        tables.extend_from_slice(&0u16.to_le_bytes());
+        tables.extend_from_slice(&0u16.to_le_bytes());
+        tables.extend_from_slice(&(method_name as u16).to_le_bytes());
+        tables.extend_from_slice(&0u16.to_le_bytes());
+        tables.extend_from_slice(&1u16.to_le_bytes());
+
+        let types = parse_dotnet_type_rows(&tables, &strings);
+        assert_eq!(types.len(), 1);
+        assert_eq!(types[0].namespace, "Demo");
+        assert_eq!(types[0].name, "Widget");
+        assert_eq!(types[0].methods, vec!["Start"]);
+    }
+
+    #[test]
     fn decodes_modified_utf8_class_names() {
         let decoded=decode_modified_utf8(&[0xC0,0x80,0xED,0xA0,0xBD,0xED,0xB8,0x80]);
         assert_eq!(decoded,"\0😀");
