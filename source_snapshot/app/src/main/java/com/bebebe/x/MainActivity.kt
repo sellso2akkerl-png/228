@@ -1029,10 +1029,13 @@ class MainActivity : Activity() {
                 if (classIndexJar.exists()) {
                     check(classIndexJar.delete()) { "Не удалось обновить индекс классов Procyon" }
                 }
-                val indexResult = JSONObject(
-                    RustBridge.nativeCreateClassIndexJar(destination.absolutePath, classIndexJar.absolutePath)
+                val indexResult = RustBridge.nativeCreateClassIndexJar(
+                    destination.absolutePath, classIndexJar.absolutePath
                 )
-                if (indexResult.has("error")) error(indexResult.optString("error"))
+                val indexValidation = RustBridge.nativeValidateClassIndexResult(indexResult)
+                if (indexValidation.startsWith("[BEBEBE_RUST_VALIDATION_ERROR]")) {
+                    error(indexValidation.removePrefix("[BEBEBE_RUST_VALIDATION_ERROR]").trim())
+                }
 
                 classFiles.forEachIndexed { index, classFile ->
                     val openedProcyonJars = mutableListOf<JarFile>()
