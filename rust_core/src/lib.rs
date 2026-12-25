@@ -273,7 +273,11 @@ pub struct ClassGraphSummary{
     pub entry_point_candidates:usize,pub api_families:BTreeMap<String,usize>,
 }
 
-fn csv_quote(value:&str)->String{format!("\"{}\"",value.replace('"',"\"\""))}
+fn csv_quote(value:&str)->String{
+    let mut out=String::from("\"");
+    for ch in value.chars(){if ch=='"'{out.push('"');}out.push(ch);}
+    out.push('"');out
+}
 
 pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,String>{
     let mut asm_csv=String::from("file,class_name,major_version,super_name,interfaces,fields,methods,status\n");
