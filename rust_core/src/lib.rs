@@ -726,3 +726,42 @@ pub fn parse_pe_headers(bytes: &[u8]) -> Result<PeReport, String> {
         is_dll: characteristics & 0x2000 != 0, subsystem, clr_runtime_present, sections, warnings,
     })
 }
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DllEntryReport {
+    pub entry_name: String,
+    pub pe: Option<PeReport>,
+    pub error: Option<String>,
+}
+
+/// Finds DLLs embedded in ZIP/JAR files and inspects PE headers only.
+pub fn inspect_archive_dlls<R: Read + Seek>(reader: R) -> Result<Vec<DllEntryReport>, String> {
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("ZIP open failed: {e}"))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err(format!("Archive has {} entries; limit is {}", archive.len(), MAX_ENTRIES));
+    }
+    let mut reports = Vec::new();
+    let mut total_read = 0u64;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| format!("ZIP entry {index}: {e}"))?;
+        if entry.is_dir() || !entry.name().to_ascii_lowercase().ends_with(".dll") { continue; }
+        let entry_name = entry.name().to_owned();
+        if entry.size() > 256 * 1024 * 1024 {
+            reports.push(DllEntryReport { entry_name, pe: None, error: Some("DLL exceeds 256 MiB inspection limit".to_owned()) });
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
+        entry.take(256 * 1024 * 1024 + 1).read_to_end(&mut bytes)
+            .map_err(|e| format!("DLL read failed: {e}"))?;
+        total_read = total_read.saturating_add(bytes.len() as u64);
+        if total_read > MAX_TOTAL_UNCOMPRESSED {
+            return Err("DLL inspection exceeds 512 MiB total read limit".to_owned());
+        }
+        match parse_pe_headers(&bytes) {
+            Ok(pe) => reports.push(DllEntryReport { entry_name, pe: Some(pe), error: None }),
+            Err(error) => reports.push(DllEntryReport { entry_name, pe: None, error: Some(error) }),
+        }
+    }
+    Ok(reports)
+}
