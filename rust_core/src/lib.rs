@@ -357,8 +357,6 @@ mod tests {
     }
 
     #[test]
-
-    #[test]
     fn parses_minimal_pe64_dll_headers() {
         let mut bytes = vec![0u8; 0x80 + 4 + 20 + 240 + 40];
         bytes[0..2].copy_from_slice(b"MZ");
