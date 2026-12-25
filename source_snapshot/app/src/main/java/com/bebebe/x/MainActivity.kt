@@ -983,9 +983,7 @@ class MainActivity : Activity() {
                     val vineflowerRunning = AtomicBoolean(true)
                     val vineflowerMonitor = Thread {
                         while (vineflowerRunning.get()) {
-                            val emitted = vineflowerDir.walkTopDown().count {
-                                it.isFile && it.extension.equals("java", true)
-                            }.coerceIn(0, classFiles.size)
+                            val emitted = filesUnder(vineflowerDir, "java").size.coerceIn(0, classFiles.size)
                             updateProgress("Vineflower · декомпиляция", emitted, classFiles.size, 3)
                             try { Thread.sleep(700) } catch (_: InterruptedException) { break }
                         }
@@ -1005,9 +1003,7 @@ class MainActivity : Activity() {
                 }
 
                 val vineflowerCount = if (vineflowerDir.exists()) {
-                    vineflowerDir.walkTopDown().count {
-                        it.isFile && it.extension.equals("java", true)
-                    }
+                    filesUnder(vineflowerDir, "java").size
                 } else {
                     0
                 }
@@ -1618,9 +1614,7 @@ class MainActivity : Activity() {
                 require(extracted > 0) {
                     "Не найдено поддерживаемых файлов ресурсов (изображений, JSON, XML, конфигов, шрифтов или аудио)."
                 }
-                val totalBytes = destination.walkTopDown()
-                    .filter { it.isFile }
-                    .sumOf { it.length() }
+                val totalBytes = filesUnder(destination).sumOf { it.length() }
                 val report = """
                     ИЗВЛЕЧЕНИЕ РЕСУРСОВ ЗАВЕРШЕНО · RUST CORE
 
@@ -1650,7 +1644,7 @@ class MainActivity : Activity() {
 
     private fun createResourceExport() {
         val root = resourceExportDir
-        if (root == null || !root.isDirectory || root.walkTopDown().none { it.isFile }) {
+        if (root == null || !root.isDirectory || filesUnder(root).isEmpty()) {
             showResult("Сначала выбери JAR/ZIP/APK и извлеки обычные ресурсы.")
             return
         }
