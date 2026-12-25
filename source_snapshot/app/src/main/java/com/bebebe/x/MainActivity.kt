@@ -1523,7 +1523,7 @@ class MainActivity : Activity() {
                 }
                 val reportFile = File(reportDir, "dll_report_${System.currentTimeMillis()}.json")
                 reportFile.writeText(result.toString(2))
-                val architecture = result.optString("architecture", "не определена")
+                val architecture = result.optString("machine_name", "не определена")
                 val clr = result.optBoolean("clr_runtime_present", false)
                 val sections = result.optJSONArray("sections")?.length() ?: 0
                 val imports = result.optJSONArray("imports")?.length() ?: 0
