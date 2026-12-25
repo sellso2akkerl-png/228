@@ -1585,14 +1585,12 @@ class MainActivity : Activity() {
                     archiveCopy.absolutePath,
                     destination.absolutePath
                 )
-                val resultJson = JSONObject(nativeResult)
-                if (resultJson.has("error")) {
-                    error(resultJson.optString("error", "Ошибка Rust-извлечения"))
+                val validation = RustBridge.nativeValidateResourceExtraction(nativeResult)
+                if (validation.startsWith("[BEBEBE_RUST_VALIDATION_ERROR]")) {
+                    error(validation.removePrefix("[BEBEBE_RUST_VALIDATION_ERROR]").trim())
                 }
-                val extracted = resultJson.optInt("extracted_files", 0)
-                require(extracted > 0) {
-                    "Не найдено поддерживаемых файлов ресурсов (изображений, JSON, XML, конфигов, шрифтов или аудио)."
-                }
+                val extracted = validation.toLongOrNull()
+                    ?: error("Rust вернул некорректное количество извлечённых ресурсов")
                 val report = RustBridge.nativeSummarizeResourceExtraction(destination.absolutePath, queryName(uri), extracted.toLong())
                 if (report.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
                     error(report.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
