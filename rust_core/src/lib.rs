@@ -1668,10 +1668,10 @@ mod tests {
             raw_size: 0x100, raw_pointer: 0x20, characteristics: 0,
         };
         let mut image = vec![0u8; 0x120];
-        image[0x20] = (5 << 2) | 0x2; // tiny header: five IL bytes
+        image[0x20] = (2 << 2) | 0x2; // tiny header: two IL bytes
         assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2000), Some(5));
         image[0x21..0x26].copy_from_slice(&[0x16, 0x2A, 0x00, 0x00, 0x00]);
-        assert_eq!(read_dotnet_method_il_prefix(&image, &[section.clone()], 0x2000).as_deref(), Some("16 2A 00 00 00"));
+        assert_eq!(read_dotnet_method_il_prefix(&image, &[section.clone()], 0x2000).as_deref(), Some("16 2A"));
         assert_eq!(decode_dotnet_il_prefix(&image, &[section.clone()], 0x2000).unwrap(), vec!["IL_0000: ldc.i4.0", "IL_0001: ret"]);
         image[0x30..0x32].copy_from_slice(&(3u16 << 12 | 0x3).to_le_bytes());
         image[0x34..0x38].copy_from_slice(&7u32.to_le_bytes());
