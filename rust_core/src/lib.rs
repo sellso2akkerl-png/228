@@ -1468,7 +1468,7 @@ mod tests {
             fs::create_dir_all(root.path().join(dir)).unwrap();
         }
         fs::write(root.path().join("decompiled/Demo.java"),"class Demo {}").unwrap();
-        fs::write(root.path().join("decompiled_vineflower/Demo.java"),"package demo;\\npublic class Demo {\\n void run() {}\\n}").unwrap();
+        fs::write(root.path().join("decompiled_vineflower/Demo.java"),"package demo;\npublic class Demo {\n void run() {}\n}").unwrap();
         fs::write(root.path().join("decompiled_procyon/Demo.java"),"decompilation failed").unwrap();
         let summary=compare_decompiler_outputs(root.path()).unwrap();
         assert_eq!(summary["best_count"],1);
