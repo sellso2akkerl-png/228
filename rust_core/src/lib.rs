@@ -3794,6 +3794,48 @@ mod resource_extraction_result_validation_tests {
     }
 }
 
+/// Formats the bounded module inventory result in Rust instead of the Android UI layer.
+pub fn summarize_module_inventory(raw_json: &str) -> Result<String, String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid module inventory report: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|value| value.as_str()) {
+        return Err(error.to_owned());
+    }
+    let count = |key: &str| -> Result<u64, String> {
+        report.get(key).and_then(|value| value.as_u64())
+            .ok_or_else(|| format!("Missing or invalid module inventory field: {key}"))
+    };
+    let total = count("catalog_items")?;
+    let path_matches = count("matched_by_path")?;
+    let text_matches = count("matched_by_text_only")?;
+    let no_evidence = count("no_evidence")?;
+    let json_scanned = count("json_scanned")?;
+    let java_scanned = count("java_scanned")?;
+    Ok(format!(
+        "СТАТИЧЕСКАЯ ИНВЕНТАРИЗАЦИЯ МОДУЛЕЙ · RUST CORE\\n\\nЗаписей каталога: {total}\\nJSON-файлов просмотрено: {json_scanned}\\nJava-файлов просмотрено: {java_scanned}\\nСовпадений в путях: {path_matches}\\nТекстовых упоминаний: {text_matches}\\nБез статических совпадений: {no_evidence}\\n\\nСозданы module_categories_report.txt, module_inventory.csv и module_inventory.html.\\nСовпадения по именам не доказывают наличие или работоспособность реализации."
+    ))
+}
+
+#[cfg(test)]
+mod module_inventory_summary_tests {
+    use super::summarize_module_inventory;
+
+    #[test]
+    fn formats_inventory_counts() {
+        let raw = r#"{"catalog_items":8,"matched_by_path":3,"matched_by_text_only":2,"no_evidence":3,"json_scanned":14,"java_scanned":5}"#;
+        let summary = summarize_module_inventory(raw).unwrap();
+        assert!(summary.contains("Записей каталога: 8"));
+        assert!(summary.contains("Java-файлов просмотрено: 5"));
+    }
+
+    #[test]
+    fn rejects_errors_and_missing_fields() {
+        assert!(summarize_module_inventory(r#"{"error":"scan failed"}"#).is_err());
+        assert!(summarize_module_inventory(r#"{"catalog_items":1}"#).is_err());
+        assert!(summarize_module_inventory("invalid").is_err());
+    }
+}
+
 /// Formats the result returned by the Rust directory ZIP exporter.
 pub fn summarize_directory_export(raw_json: &str) -> Result<String, String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
@@ -3888,6 +3930,17 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateResourceExtrac
         .map_err(|error| error.to_string()).and_then(|raw| validate_resource_extraction_result(&raw));
     let output = result.map(|count| count.to_string())
         .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeModuleInventory(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string()).and_then(|raw| summarize_module_inventory(&raw));
+    let output = result.unwrap_or_else(|error| format!("[BEBEBE_RUST_SUMMARY_ERROR] {error}"));
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
 
