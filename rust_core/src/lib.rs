@@ -1289,3 +1289,28 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeVersion(
         Err(_) => std::ptr::null_mut(),
     }
 }
+
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeInspectArchive(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+    archive_path: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = env.get_string(&archive_path)
+        .map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string())
+        .and_then(|path| {
+            let file = File::open(path).map_err(|error| error.to_string())?;
+            let report = inspect_archive(file)?;
+            serde_json::to_string(&report).map_err(|error| error.to_string())
+        });
+    let output = result.unwrap_or_else(|error| {
+        serde_json::json!({ "error": error }).to_string()
+    });
+    match env.new_string(output) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
