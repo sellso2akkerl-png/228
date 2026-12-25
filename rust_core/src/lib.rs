@@ -2711,13 +2711,13 @@ pub fn parse_pe_headers(bytes: &[u8]) -> Result<PeReport, String> {
     }
 
     let clr_directory_rva = data_directory(14).filter(|(rva, size)| *rva != 0 && *size >= 16).map(|(rva, _)| rva);
-    let (dotnet_metadata_version, dotnet_metadata_streams, dotnet_module_name, dotnet_types, dotnet_types) =
+    let (dotnet_metadata_version, dotnet_metadata_streams, dotnet_module_name, dotnet_types) =
         inspect_dotnet_metadata(bytes, &sections, clr_directory_rva);
 
     Ok(PeReport {
         machine, machine_name, is_64_bit, section_count, timestamp, characteristics,
         is_dll: characteristics & 0x2000 != 0, subsystem, clr_runtime_present,
-        dotnet_metadata_version, dotnet_metadata_streams, dotnet_module_name,
+        dotnet_metadata_version, dotnet_metadata_streams, dotnet_module_name, dotnet_types,
         imports, exports, sections, warnings,
     })
 }
