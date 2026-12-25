@@ -1536,15 +1536,15 @@ class MainActivity : Activity() {
                     }
                 }
                 require(copy.length() >= 64L) { "Файл слишком мал для PE/DLL" }
-                val result = JSONObject(RustBridge.nativeInspectDll(copy.absolutePath))
-                if (result.has("error")) error(result.optString("error"))
+                val rawReport = RustBridge.nativeInspectDll(copy.absolutePath)
                 val reportDir = File(filesDir, "bebebe_dll_reports").apply {
                     check(mkdirs() || isDirectory) { "Не удалось создать папку отчётов" }
                 }
                 val reportFile = File(reportDir, "dll_report_${System.currentTimeMillis()}.json")
-                reportFile.writeText(result.toString(2))
+                reportFile.writeText(rawReport)
+                // Rust validates parser errors and formats the report for the UI.
                 val message = RustBridge.nativeSummarizeDllReport(
-                    result.toString(),
+                    rawReport,
                     queryName(uri)
                 )
                 if (message.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
