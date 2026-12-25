@@ -1536,14 +1536,19 @@ class MainActivity : Activity() {
                         val methods = item.optJSONArray("methods")
                         val ilSizes = item.optJSONArray("method_il_sizes")
                         val ilPrefixes = item.optJSONArray("method_il_prefixes")
+                        val ilInstructions = item.optJSONArray("method_il_instructions")
                         val methodNames = methods?.let { methodArray ->
                             (0 until minOf(methodArray.length(), 8)).map { methodIndex ->
                                 val methodName = methodArray.optString(methodIndex)
                                 val ilSize = ilSizes?.opt(methodIndex)
                                 val prefix = ilPrefixes?.opt(methodIndex)
+                                val decoded = ilInstructions?.optJSONArray(methodIndex)
                                 val sizeLabel = if (ilSize is Number) " [IL: $ilSize байт]" else ""
                                 val prefixLabel = if (prefix is String && prefix.isNotBlank()) " {bytes: $prefix}" else ""
-                                "$methodName$sizeLabel$prefixLabel"
+                                val decodedLabel = decoded?.let { lines ->
+                                    (0 until minOf(lines.length(), 6)).joinToString(" | ") { lines.optString(it) }
+                                }.orEmpty()
+                                "$methodName$sizeLabel$prefixLabel" + if (decodedLabel.isBlank()) "" else " {IL: $decodedLabel}"
                             }
                         } ?: emptyList()
                         if (name.isBlank()) null else "• " + (if (namespace.isBlank()) name else "$namespace.$name") +
@@ -1572,7 +1577,7 @@ class MainActivity : Activity() {
                     Библиотеки/импорты: $imports
                     Экспорты: $exports
 
-                    Это статический анализ PE/.NET metadata. bytes — первые байты IL в hex, не декодированные инструкции и не исходный C#.
+                    Это статический анализ PE/.NET metadata. IL — ограниченный разбор поддерживаемых инструкций; неизвестные опкоды пропускаются. Это не исходный C#.
                     Отчёт JSON сохранён: ${reportFile.absolutePath}
                 """.trimIndent()
                 setStatus("Анализ DLL завершён")
