@@ -3794,6 +3794,39 @@ mod resource_extraction_result_validation_tests {
     }
 }
 
+/// Validates and extracts the human-readable directory comparison report.
+pub fn summarize_directory_comparison(raw_json: &str) -> Result<String, String> {
+    let report: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("Invalid directory comparison result: {e}"))?;
+    if let Some(error) = report.get("error").and_then(|value| value.as_str()) {
+        return Err(error.to_owned());
+    }
+    report.get("report").and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "Missing directory comparison report".to_owned())
+}
+
+#[cfg(test)]
+mod directory_comparison_summary_tests {
+    use super::summarize_directory_comparison;
+
+    #[test]
+    fn extracts_comparison_report() {
+        assert_eq!(
+            summarize_directory_comparison(r#"{"report":"Добавлено: 2"}"#).unwrap(),
+            "Добавлено: 2"
+        );
+    }
+
+    #[test]
+    fn rejects_errors_and_missing_report() {
+        assert!(summarize_directory_comparison(r#"{"error":"compare failed"}"#).is_err());
+        assert!(summarize_directory_comparison(r#"{"files":2}"#).is_err());
+        assert!(summarize_directory_comparison("invalid").is_err());
+    }
+}
+
 /// Validates the structured result of the Rust protection-analysis pipeline.
 pub fn validate_protection_analysis_result(raw_json: &str) -> Result<(), String> {
     let report: serde_json::Value = serde_json::from_str(raw_json)
@@ -4031,6 +4064,17 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeValidateResourceExtrac
         .map_err(|error| error.to_string()).and_then(|raw| validate_resource_extraction_result(&raw));
     let output = result.map(|count| count.to_string())
         .unwrap_or_else(|error| format!("[BEBEBE_RUST_VALIDATION_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDirectoryComparison(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
+) -> jni::sys::jstring {
+    let result = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string()).and_then(|raw| summarize_directory_comparison(&raw));
+    let output = result.unwrap_or_else(|error| format!("[BEBEBE_RUST_SUMMARY_ERROR] {error}"));
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
 
