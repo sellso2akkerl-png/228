@@ -102,3 +102,15 @@ report. A match is not proof of an implemented or active feature. Obfuscation,
 dynamic registration and different naming can cause false negatives. The JNI
 response contains aggregate counters only, keeping large entry lists out of the
 Kotlin heap.
+
+
+## Protection indicators over extracted CLASS files
+
+Android now invokes `nativeAnalyzeProtectionDirectory` before the existing
+ASM-based detailed method analysis. Rust writes `protection_rust_report.txt`
+using bounded constant-pool string inspection (up to 20,000 CLASS files,
+8 MiB per file, 512 MiB total). It reports heuristic indicators and short or
+ambiguous class filenames. This Rust report is intentionally separate from
+the existing ASM call graph, bootstrap-handle and entry-point reports; it does
+not claim to replace bytecode instruction analysis. JNI returns only aggregate
+counts and the report filename, not the full findings list.
