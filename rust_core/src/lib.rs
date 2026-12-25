@@ -971,8 +971,6 @@ mod tests {
 
 
     #[test]
-
-    #[test]
     fn scans_protection_indicators_from_extracted_class_directory() {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("classes")).unwrap();
@@ -985,6 +983,7 @@ mod tests {
         assert!(root.path().join("protection_rust_report.txt").is_file());
     }
 
+    #[test]
     fn creates_module_inventory_reports_from_json_and_java() {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("decompiled/example")).unwrap();
