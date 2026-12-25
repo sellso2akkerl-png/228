@@ -966,6 +966,7 @@ pub struct ClassMethodInfo {
     pub code_attribute_bytes: Option<u32>,
     pub signature: Option<String>,
     pub declared_exceptions: Vec<String>,
+    pub invocations: Vec<ClassMethodReference>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -990,6 +991,7 @@ enum CpItem {
     Class(u16),
     NameAndType(u16, u16),
     Ref(u8, u16, u16),
+    InvokeDynamic(u16),
     Other,
 }
 
@@ -1005,6 +1007,65 @@ fn cp_utf8(pool: &[CpItem], index: u16) -> Result<String, String> {
         Some(CpItem::Utf8(v)) => Ok(v.clone()),
         _ => Err(format!("Invalid CONSTANT_Utf8 index {index}")),
     }
+}
+
+
+fn resolve_invocation(pool:&[CpItem],index:u16)->Option<ClassMethodReference>{
+    match pool.get(index as usize)? {
+        CpItem::Ref(tag,owner_index,nat_index) if *tag==10||*tag==11=>{
+            let owner=cp_class_name(pool,*owner_index).ok()?;
+            if let CpItem::NameAndType(name,desc)=pool.get(*nat_index as usize)?{
+                Some(ClassMethodReference{owner,name:cp_utf8(pool,*name).ok()?,descriptor:cp_utf8(pool,*desc).ok()?,kind:if *tag==11{"interface_method"}else{"method"}.to_owned()})
+            }else{None}
+        }
+        CpItem::InvokeDynamic(nat_index)=>{
+            if let CpItem::NameAndType(name,desc)=pool.get(*nat_index as usize)?{
+                Some(ClassMethodReference{owner:"<invokedynamic>".to_owned(),name:cp_utf8(pool,*name).ok()?,descriptor:cp_utf8(pool,*desc).ok()?,kind:"invokedynamic".to_owned()})
+            }else{None}
+        }
+        _=>None
+    }
+}
+
+fn scan_code_invocations(code:&[u8],pool:&[CpItem])->Vec<ClassMethodReference>{
+    let mut found=Vec::new();let mut pc=0usize;
+    while pc<code.len(){
+        let op=code[pc];let mut len=match op{
+            0x10|0x12|0x15..=0x19|0x36..=0x3a|0xa9|0xbc=>2,
+            0x11|0x13|0x14|0x84|0x99..=0xa8|0xb2..=0xb8|0xbb|0xbd|0xc0|0xc1|0xc6|0xc7=>3,
+            0xb9|0xba|0xc8|0xc9=>5,
+            0xc5=>4,
+            0xaa=>{
+                let pad=(4-((pc+1)%4))%4;let base=pc+1+pad;
+                if base+12>code.len(){break;}
+                let low=i32::from_be_bytes(code[base+4..base+8].try_into().unwrap());
+                let high=i32::from_be_bytes(code[base+8..base+12].try_into().unwrap());
+                if high<low{break;}
+                1+pad+12+(high-low+1) as usize*4
+            }
+            0xab=>{
+                let pad=(4-((pc+1)%4))%4;let base=pc+1+pad;
+                if base+8>code.len(){break;}
+                let pairs=i32::from_be_bytes(code[base+4..base+8].try_into().unwrap());
+                if pairs<0{break;}
+                1+pad+8+pairs as usize*8
+            }
+            0xc4=>{
+                if pc+1>=code.len(){break;}
+                if code[pc+1]==0x84{6}else{4}
+            }
+            _=>1
+        };
+        if op==0xb6||op==0xb7||op==0xb8||op==0xb9||op==0xba{
+            if pc+2<code.len(){
+                let index=u16::from_be_bytes([code[pc+1],code[pc+2]]);
+                if let Some(reference)=resolve_invocation(pool,index){found.push(reference);}
+            }
+        }
+        if len==0||pc.saturating_add(len)>code.len(){break;}
+        pc+=len;
+    }
+    found
 }
 
 fn cp_class_name(pool: &[CpItem], index: u16) -> Result<String, String> {
@@ -1053,7 +1114,8 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
             }
             8 | 16 | 19 | 20 => { class_u16(bytes, &mut pos)?; CpItem::Other }
             15 => { pos = pos.checked_add(3).ok_or("Constant offset overflow")?; CpItem::Other }
-            17 | 18 => { pos = pos.checked_add(4).ok_or("Constant offset overflow")?; CpItem::Other }
+            17 => { pos = pos.checked_add(4).ok_or("Constant offset overflow")?; CpItem::Other }
+            18 => { let _bootstrap=class_u16(bytes,&mut pos)?; CpItem::InvokeDynamic(class_u16(bytes,&mut pos)?) }
             _ => return Err(format!("Unknown constant-pool tag {tag}")),
         };
         if pos > bytes.len() { return Err("Constant pool exceeds CLASS file".to_owned()); }
@@ -1117,6 +1179,7 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
         let mut code_attribute_bytes = None;
         let mut method_signature = None;
         let mut declared_exceptions = Vec::new();
+        let mut invocations = Vec::new();
         for _ in 0..attribute_count {
             let attribute_name = cp_utf8(&pool, class_u16(bytes, &mut pos)?)?;
             let length_bytes = bytes.get(pos..pos.checked_add(4).ok_or("Method attribute offset overflow")?)
@@ -1125,7 +1188,16 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
             pos += 4;
             let end = pos.checked_add(attribute_length as usize).ok_or("Method attribute length overflow")?;
             if end > bytes.len() { return Err("Method attribute exceeds CLASS file".to_owned()); }
-            if attribute_name == "Code" { code_attribute_bytes = Some(attribute_length); }
+            if attribute_name == "Code" {
+                code_attribute_bytes = Some(attribute_length);
+                if attribute_length >= 8 {
+                    let code_length = u32::from_be_bytes(bytes[pos+4..pos+8].try_into().map_err(|_| "Invalid Code length")?) as usize;
+                    let code_start = pos + 8;
+                    let code_end = code_start.checked_add(code_length).ok_or("Code length overflow")?;
+                    if code_end > end { return Err("Code bytecode exceeds Code attribute".to_owned()); }
+                    invocations = scan_code_invocations(&bytes[code_start..code_end], &pool);
+                }
+            }
             if attribute_name == "Signature" && attribute_length == 2 {
                 let signature_index = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
                 method_signature = Some(cp_utf8(&pool, signature_index)?);
@@ -1150,6 +1222,7 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
             code_attribute_bytes,
             signature: method_signature,
             declared_exceptions,
+            invocations,
         });
     }
     let class_attribute_count = class_u16(bytes, &mut pos)?;
@@ -1184,8 +1257,8 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
         class_name, super_name, interfaces, method_references, fields, methods, fields_count, methods_count,
         class_attributes, major_version,
         limitations: vec![
-            "Method names, descriptors and attribute names are structural metadata; Code bytecode is not decoded.".to_owned(),
-            "References are read from the constant pool; this is not a bytecode call graph.".to_owned(),
+            "Method-level invocation references are decoded from JVM Code instructions; control-flow execution is not evaluated.".to_owned(),
+            "Only direct invoke instructions are linked; reflection, bootstrap behavior and runtime-generated calls may remain unresolved.".to_owned(),
             "Dynamic invocation targets and runtime-generated calls may not be resolved.".to_owned(),
         ],
     })
@@ -1197,6 +1270,23 @@ mod tests {
 
 
 
+
+    #[test]
+    fn decodes_method_invocations_from_bytecode() {
+        let pool=vec![
+            CpItem::Empty,
+            CpItem::Ref(10,2,3),
+            CpItem::Class(4),
+            CpItem::NameAndType(5,6),
+            CpItem::Utf8("sample/Target".to_owned()),
+            CpItem::Utf8("run".to_owned()),
+            CpItem::Utf8("()V".to_owned())
+        ];
+        let calls=scan_code_invocations(&[0xb8,0x00,0x01,0xb1],&pool);
+        assert_eq!(calls.len(),1);
+        assert_eq!(calls[0].owner,"sample/Target");
+        assert_eq!(calls[0].name,"run");
+    }
 
     #[test]
     fn parses_class_structure_and_superclass() {
