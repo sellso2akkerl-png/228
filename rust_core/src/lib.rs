@@ -2753,18 +2753,18 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeProtectionDirec
             let report=scan_class_directory_protection(root)?;
             let graph=analyze_class_directory_graph(root)?;
             let mut summary=format!(
-                "СТАТИЧЕСКИЙ АНАЛИЗ ЗАЩИТЫ · RUST CORE\\n\\nCLASS разобрано: {}\\nОшибок разбора: {}\\nМетодов: {}\\nПрямых вызовов: {}\\nВнутренних связей методов: {}\\nВнешних/неразрешённых ссылок: {}\\nКандидатов точек входа по имени: {}\\nИндекс методов ограничен 200 000: {}\\n\\nИНДИКАТОРЫ (эвристика по строкам constant pool)\\n",
+                "СТАТИЧЕСКИЙ АНАЛИЗ ЗАЩИТЫ · RUST CORE\n\nCLASS разобрано: {}\nОшибок разбора: {}\nМетодов: {}\nПрямых вызовов: {}\nВнутренних связей методов: {}\nВнешних/неразрешённых ссылок: {}\nКандидатов точек входа по имени: {}\nИндекс методов ограничен 200 000: {}\n\nИНДИКАТОРЫ (эвристика по строкам constant pool)\n",
                 report.classes_scanned,report.classes_with_parse_errors,graph.methods,graph.invocation_sites,
                 graph.internal_method_links,graph.unresolved_method_links,graph.entry_point_candidates,graph.method_index_truncated
             );
             for indicator in &report.indicators {
-                summary.push_str(&format!("{}: {} классов\\n",indicator.category,indicator.matching_classes));
-                if !indicator.matched_strings.is_empty(){summary.push_str(&format!("  Строки: {}\\n",indicator.matched_strings.join(", ")));}
+                summary.push_str(&format!("{}: {} классов\n",indicator.category,indicator.matching_classes));
+                if !indicator.matched_strings.is_empty(){summary.push_str(&format!("  Строки: {}\n",indicator.matched_strings.join(", ")));}
             }
-            summary.push_str("\\nAPI-СЕМЕЙСТВА (прямые инструкции вызова)\\n");
-            for (family,count) in &graph.api_families{summary.push_str(&format!("{family}: {count}\\n"));}
-            summary.push_str("\\nСозданы отчёты: asm_analysis.csv, protection_method_map.txt, protection_class_map.txt, protection_api_map.txt, protection_entry_points.txt, protection_coverage_report.txt.\\n\\nОграничения: статический анализ не доказывает достижимость или выполнение; рефлексия, bootstrap handles, динамическая генерация, DEX и native-код не анализируются полностью.\\n");
-            for limitation in &report.limitations{summary.push_str(&format!("\\n• {limitation}"));}
+            summary.push_str("\nAPI-СЕМЕЙСТВА (прямые инструкции вызова)\n");
+            for (family,count) in &graph.api_families{summary.push_str(&format!("{family}: {count}\n"));}
+            summary.push_str("\nСозданы отчёты: asm_analysis.csv, protection_method_map.txt, protection_class_map.txt, protection_api_map.txt, protection_entry_points.txt, protection_coverage_report.txt.\n\nОграничения: статический анализ не доказывает достижимость или выполнение; рефлексия, bootstrap handles, динамическая генерация, DEX и native-код не анализируются полностью.\n");
+            for limitation in &report.limitations{summary.push_str(&format!("\n• {limitation}"));}
             fs::write(root.join("protection_analysis_report.txt"),summary).map_err(|e|e.to_string())?;
             serde_json::to_string(&serde_json::json!({
                 "classes_scanned":report.classes_scanned,
