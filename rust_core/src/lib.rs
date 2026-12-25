@@ -285,6 +285,65 @@ pub fn extract_resources<R: Read + Seek>(reader: R, output_dir: &Path) -> Result
 
 /// Reads CONSTANT_Utf8 entries from a JVM class constant pool. This is a
 /// bounded structural scan, not a complete bytecode parser or protection verdict.
+fn add_resource_directory_to_zip(
+    root: &Path,
+    current: &Path,
+    writer: &mut zip::ZipWriter<File>,
+    count: &mut usize,
+    total: &mut u64,
+) -> Result<(), String> {
+    let entries = fs::read_dir(current).map_err(|e| format!("Read resource directory failed: {e}"))?;
+    for item in entries {
+        let item = item.map_err(|e| e.to_string())?;
+        let file_type = item.file_type().map_err(|e| e.to_string())?;
+        if file_type.is_symlink() { continue; }
+        let path = item.path();
+        if file_type.is_dir() {
+            add_resource_directory_to_zip(root, &path, writer, count, total)?;
+            continue;
+        }
+        if !file_type.is_file() { continue; }
+        let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+        if !canonical.starts_with(root) { return Err("Resource path escapes export directory".to_owned()); }
+        let relative = path.strip_prefix(root).map_err(|e| e.to_string())?;
+        let name = relative.to_string_lossy().replace('\\\\', "/");
+        if !is_safe_archive_path(&name) || !is_allowed_resource(&name) { continue; }
+        *count += 1;
+        if *count > MAX_ENTRIES { return Err("Resource export exceeds 20,000 files".to_owned()); }
+        let mut input = File::open(&canonical).map_err(|e| e.to_string())?;
+        let mut options = zip::write::SimpleFileOptions::default();
+        options = options.compression_method(zip::CompressionMethod::Deflated);
+        writer.start_file(name.clone(), options).map_err(|e| format!("ZIP entry {name}: {e}"))?;
+        let mut buffer = [0u8; 32 * 1024];
+        loop {
+            let n = input.read(&mut buffer).map_err(|e| format!("Read {name}: {e}"))?;
+            if n == 0 { break; }
+            *total = total.saturating_add(n as u64);
+            if *total > MAX_TOTAL_UNCOMPRESSED { return Err("Resource export exceeds 512 MiB".to_owned()); }
+            writer.write_all(&buffer[..n]).map_err(|e| format!("Write ZIP {name}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Creates a ZIP containing only allowlisted, non-executable resource files.
+pub fn create_resource_zip(source_dir: &Path, output_file: &Path) -> Result<(usize, u64), String> {
+    let root = source_dir.canonicalize().map_err(|e| format!("Source directory error: {e}"))?;
+    if !root.is_dir() { return Err("Resource source is not a directory".to_owned()); }
+    if output_file.exists() { fs::remove_file(output_file).map_err(|e| e.to_string())?; }
+    let file = File::create(output_file).map_err(|e| format!("Create ZIP failed: {e}"))?;
+    let mut writer = zip::ZipWriter::new(file);
+    let mut count = 0usize;
+    let mut total = 0u64;
+    if let Err(error) = add_resource_directory_to_zip(&root, &root, &mut writer, &mut count, &mut total) {
+        drop(writer);
+        let _ = fs::remove_file(output_file);
+        return Err(error);
+    }
+    writer.finish().map_err(|e| format!("Finish ZIP failed: {e}"))?;
+    Ok((count, total))
+}
+
 pub fn inspect_class_strings(bytes: &[u8], class_name: &str) -> Result<ClassStringReport, String> {
     if bytes.len() < 10 || bytes.get(0..4) != Some(&[0xCA, 0xFE, 0xBA, 0xBE]) {
         return Err("Invalid or truncated JVM CLASS header".to_owned());
@@ -1423,6 +1482,26 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeExtractResources(
         let output_path = env.get_string(&output_path).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
         let count = extract_resources(File::open(archive_path).map_err(|e| e.to_string())?, Path::new(&output_path))?;
         serde_json::to_string(&serde_json::json!({ "extracted_files": count }))
+            .map_err(|e| e.to_string())
+    })();
+    let output = result.unwrap_or_else(|error| serde_json::json!({ "error": error }).to_string());
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+/// Creates the allowlisted resource ZIP on the Rust side.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeCreateResourceZip(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+    source_path: jni::objects::JString,
+    output_path: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = (|| -> Result<String, String> {
+        let source = env.get_string(&source_path).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        let output = env.get_string(&output_path).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        let (files, bytes) = create_resource_zip(Path::new(&source), Path::new(&output))?;
+        serde_json::to_string(&serde_json::json!({ "files": files, "bytes": bytes }))
             .map_err(|e| e.to_string())
     })();
     let output = result.unwrap_or_else(|error| serde_json::json!({ "error": error }).to_string());
