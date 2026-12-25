@@ -185,3 +185,10 @@ The Android/Kotlin layer remains responsible for invoking the three Java
 decompiler libraries, Android document-picker/Storage Access Framework access,
 progress display, and platform lifecycle. These are platform or third-party
 library boundaries rather than archive-analysis logic.
+
+
+The module inventory bounds catalog fields (names 256 bytes, categories 128 bytes,
+descriptions 4 KiB) and uses a multi-pattern matcher for path/name and Java
+text evidence instead of rescanning every catalog entry against every file.
+The JVM method index is capped at 200,000 signatures; the report records when
+that cap is reached so internal-link counts are not misread as complete.
