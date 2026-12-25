@@ -194,14 +194,18 @@ fn collect_catalog_items(value: &Value, out: &mut Vec<CatalogItem>, source: &str
             let category = map.get("category").or_else(|| map.get("type"))
                 .and_then(Value::as_str);
             if let (Some(name), Some(category)) = (name, category) {
-                if !name.trim().is_empty() && !category.trim().is_empty() {
+                let name=name.trim();
+                let category=category.trim();
+                if !name.is_empty() && name.len()<=256 && !category.is_empty() && category.len()<=128 {
+                    let description=map.get("description").and_then(Value::as_str).unwrap_or("");
+                    let description:String=description.chars().take(4096).collect();
                     out.push(CatalogItem {
                         name: name.to_owned(),
                         category: category.to_owned(),
                         premium: map.get("premium").and_then(Value::as_bool).unwrap_or(false),
                         hidden: map.get("hidden").and_then(Value::as_bool).unwrap_or(false),
-                        description: map.get("description").and_then(Value::as_str).unwrap_or("").to_owned(),
-                        source: source.to_owned(),
+                        description,
+                        source: source.chars().take(512).collect(),
                     });
                 }
             }
