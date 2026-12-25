@@ -1608,7 +1608,7 @@ mod tests {
     #[test]
     fn writes_decompiler_java_with_safe_package_and_engine_paths(){
         let root=tempfile::tempdir().unwrap();
-        let relative=write_decompiler_java(root.path(),"cfr","pkg/Demo","package sample.test;\\npublic class Demo {}").unwrap();
+        let relative=write_decompiler_java(root.path(),"cfr","pkg/Demo","package sample.test;\npublic class Demo {}").unwrap();
         assert_eq!(relative,"sample/test/Demo.java");
         assert!(root.path().join("decompiled/sample/test/Demo.java").is_file());
         assert!(write_decompiler_java(root.path(),"unknown","Demo","class Demo {}").is_err());
