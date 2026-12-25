@@ -572,7 +572,7 @@ mod tests {
 
     #[test]
     fn parses_method_signatures_and_attribute_metadata() {
-        let mut b = vec![0xCA,0xFE,0xBA,0xBE,0,0,0,61,0,8];
+        let mut b = vec![0xCA,0xFE,0xBA,0xBE,0,0,0,61,0,10];
         b.extend_from_slice(&[1,0,4,b'T',b'e',b's',b't']);
         b.extend_from_slice(&[7,0,1]);
         b.extend_from_slice(&[1,0,16]);
@@ -581,9 +581,15 @@ mod tests {
         b.extend_from_slice(&[1,0,3,b'r',b'u',b'n']);
         b.extend_from_slice(&[1,0,3,b'(',b')',b'V']);
         b.extend_from_slice(&[1,0,4,b'C',b'o',b'd',b'e']);
-        b.extend_from_slice(&[0,0x21,0,2,0,4,0,0,0,0,0,1]);
+        b.extend_from_slice(&[1,0,5,b'v',b'a',b'l',b'u',b'e']);
+        b.extend_from_slice(&[1,0,1,b'I']);
+        b.extend_from_slice(&[0,0x21,0,2,0,4,0,0,0,1]);
+        b.extend_from_slice(&[0,1,0,8,0,9,0,0]);
         b.extend_from_slice(&[0,1,0,5,0,6,0,1,0,7,0,0,0,1,0xB1,0,0]);
         let report = inspect_class_structure(&b).unwrap();
+        assert_eq!(report.fields.len(), 1);
+        assert_eq!(report.fields[0].name, "value");
+        assert_eq!(report.fields[0].descriptor, "I");
         assert_eq!(report.methods.len(), 1);
         assert_eq!(report.methods[0].name, "run");
         assert_eq!(report.methods[0].descriptor, "()V");
