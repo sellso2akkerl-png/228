@@ -1632,6 +1632,16 @@ mod tests {
     }
 
     #[test]
+    fn copies_decompiler_fallback_only_from_known_output_roots(){
+        let root=tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("decompiled_vineflower/pkg")).unwrap();
+        fs::write(root.path().join("decompiled_vineflower/pkg/Fallback.java"),"class Fallback {}").unwrap();
+        assert_eq!(copy_decompiler_fallback(root.path(),"pkg/Fallback.java").unwrap(),"pkg/Fallback.java");
+        assert!(root.path().join("decompiled_procyon/pkg/Fallback.java").is_file());
+        assert!(copy_decompiler_fallback(root.path(),"../outside.java").is_err());
+    }
+
+    #[test]
     fn writes_decompiler_java_with_safe_package_and_engine_paths(){
         let root=tempfile::tempdir().unwrap();
         let relative=write_decompiler_java(root.path(),"cfr","pkg/Demo","package sample.test;\npublic class Demo {}").unwrap();
