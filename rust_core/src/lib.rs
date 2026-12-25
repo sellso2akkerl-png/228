@@ -1654,10 +1654,11 @@ mod tests {
         bytes[0x318..0x31c].copy_from_slice(&0x30u32.to_le_bytes());
         bytes[0x31c..0x320].copy_from_slice(&4u32.to_le_bytes());
         bytes[0x320..0x324].copy_from_slice(b"#~\0\0");
-        let (version, streams, module_name) = inspect_dotnet_metadata(&bytes, &[section], Some(0x1000));
+        let (version, streams, module_name, types) = inspect_dotnet_metadata(&bytes, &[section], Some(0x1000));
         assert_eq!(version.as_deref(), Some("v4"));
         assert_eq!(streams, vec!["#~".to_owned()]);
         assert_eq!(module_name, None);
+        assert!(types.is_empty());
     }
 
     #[test]
@@ -2322,12 +2323,112 @@ pub struct PeReport {
     pub dotnet_metadata_version: Option<String>,
     pub dotnet_metadata_streams: Vec<String>,
     pub dotnet_module_name: Option<String>,
+    pub dotnet_types: Vec<DotNetTypeInfo>,
     pub imports: Vec<PeImport>,
     pub exports: Vec<String>,
     pub sections: Vec<PeSection>,
     pub warnings: Vec<String>,
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DotNetTypeInfo {
+    pub namespace: String,
+    pub name: String,
+    pub methods: Vec<String>,
+}
+
+fn read_heap_index(bytes: &[u8], offset: usize, width: usize) -> Option<usize> {
+    match width {
+        2 => read_u16_le(bytes, offset).ok().map(|v| v as usize),
+        4 => read_u32_le(bytes, offset).ok().map(|v| v as usize),
+        _ => None,
+    }
+}
+
+fn heap_string(heap: &[u8], index: usize, limit: usize) -> Option<String> {
+    if index == 0 { return Some(String::new()); }
+    let tail = heap.get(index..)?;
+    let len = tail.iter().take(limit).position(|b| *b == 0)?;
+    let value = String::from_utf8_lossy(&tail[..len]).into_owned();
+    if value.chars().any(|c| c.is_control()) { None } else { Some(value) }
+}
+
+/// Reads TypeDef and MethodDef names from bounded ECMA-335 metadata tables.
+fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8]) -> Vec<DotNetTypeInfo> {
+    if tables.len() < 24 { return Vec::new(); }
+    let heap_sizes = tables[6];
+    let str_w = if heap_sizes & 1 != 0 { 4 } else { 2 };
+    let guid_w = if heap_sizes & 2 != 0 { 4 } else { 2 };
+    let blob_w = if heap_sizes & 4 != 0 { 4 } else { 2 };
+    let valid = u64::from_le_bytes(tables[8..16].try_into().unwrap());
+    let mut counts = [0u32; 64];
+    let mut cursor = 24usize;
+    for id in 0..64 {
+        if valid & (1u64 << id) != 0 {
+            let Some(count) = read_u32_le(tables, cursor).ok() else { return Vec::new(); };
+            if count > 1_000_000 { return Vec::new(); }
+            counts[id] = count;
+            cursor = match cursor.checked_add(4) { Some(v) => v, None => return Vec::new() };
+        }
+    }
+    let index_w = |table: usize| if counts[table] < 65_536 { 2usize } else { 4usize };
+    let coded_w = |max_rows: u32, tag_bits: u32| if max_rows < (1u32 << (16 - tag_bits)) { 2usize } else { 4usize };
+    let resolution_scope_w = coded_w(*[counts[0], counts[26], counts[35], counts[1]].iter().max().unwrap(), 2);
+    let typedef_or_ref_w = coded_w(*[counts[2], counts[1], counts[27]].iter().max().unwrap(), 2);
+    let row_sizes = [
+        2 + str_w + 3 * guid_w,
+        resolution_scope_w + 2 * str_w,
+        4 + 2 * str_w + typedef_or_ref_w + index_w(4) + index_w(6),
+        index_w(4),
+        2 + str_w + blob_w,
+        index_w(6),
+        8 + str_w + blob_w + index_w(8),
+    ];
+    let mut offsets = [0usize; 7];
+    let mut table_cursor = cursor;
+    for id in 0..7 {
+        offsets[id] = table_cursor;
+        let size = match row_sizes[id].checked_mul(counts[id] as usize)
+            .and_then(|v| table_cursor.checked_add(v)) { Some(v) => v, None => return Vec::new() };
+        table_cursor = size;
+    }
+    if counts[2] == 0 || counts[6] == 0 { return Vec::new(); }
+    if table_cursor > tables.len() { return Vec::new(); }
+    let type_row = row_sizes[2];
+    let method_row = row_sizes[6];
+    let method_name_offset = 8;
+    let mut parsed = Vec::new();
+    let mut total_methods = 0usize;
+    for i in 0..(counts[2] as usize).min(256) {
+        let row = offsets[2] + i * type_row;
+        let Some(name_idx) = read_heap_index(tables, row + 4, str_w) else { break; };
+        let Some(ns_idx) = read_heap_index(tables, row + 4 + str_w, str_w) else { break; };
+        let Some(method_start) = read_heap_index(tables, row + 4 + 2 * str_w + typedef_or_ref_w + index_w(4), index_w(6)) else { break; };
+        let method_end = if i + 1 < counts[2] as usize {
+            let next = offsets[2] + (i + 1) * type_row;
+            read_heap_index(tables, next + 4 + 2 * str_w + typedef_or_ref_w + index_w(4), index_w(6)).unwrap_or(counts[6] as usize + 1)
+        } else { counts[6] as usize + 1 };
+        let Some(name) = heap_string(strings, name_idx, 512) else { continue; };
+        let Some(namespace) = heap_string(strings, ns_idx, 512) else { continue; };
+        if name.is_empty() { continue; }
+        let mut methods = Vec::new();
+        let first = method_start.max(1);
+        let last = method_end.min(counts[6] as usize + 1);
+        if first <= last {
+            for method_index in first..last {
+                if methods.len() >= 64 || total_methods >= 2048 { break; }
+                let mrow = offsets[6] + (method_index - 1) * method_row;
+                let Some(method_name_idx) = read_heap_index(tables, mrow + method_name_offset, str_w) else { break; };
+                if let Some(method_name) = heap_string(strings, method_name_idx, 512) {
+                    if !method_name.is_empty() { methods.push(method_name); total_methods += 1; }
+                }
+            }
+        }
+        parsed.push(DotNetTypeInfo { namespace, name, methods });
+    }
+    parsed
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PeImport {
@@ -2368,8 +2469,8 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, String> {
 
 
 /// Reads the CLR metadata root and stream directory without interpreting or executing IL.
-fn inspect_dotnet_metadata(bytes: &[u8], sections: &[PeSection], clr_rva: Option<u32>) -> (Option<String>, Vec<String>, Option<String>) {
-    let empty = (None, Vec::new(), None);
+fn inspect_dotnet_metadata(bytes: &[u8], sections: &[PeSection], clr_rva: Option<u32>) -> (Option<String>, Vec<String>, Option<String>, Vec<DotNetTypeInfo>) {
+    let empty = (None, Vec::new(), None, Vec::new());
     let Some(clr_rva) = clr_rva else { return empty; };
     let Some(clr_offset) = pe_rva_to_offset(clr_rva, sections, bytes.len()) else { return empty; };
     let Some(metadata_rva) = read_u32_le(bytes, clr_offset + 8).ok() else { return empty; };
@@ -2406,10 +2507,12 @@ fn inspect_dotnet_metadata(bytes: &[u8], sections: &[PeSection], clr_rva: Option
         }
     }
     let mut module_name = None;
+    let mut dotnet_types = Vec::new();
     let tables = stream_ranges.get("#~").or_else(|| stream_ranges.get("#-")).copied();
     if let (Some((tables_start, tables_size)), Some((strings_start, strings_size))) = (tables, stream_ranges.get("#Strings").copied()) {
         if tables_size >= 24 && tables_start.checked_add(tables_size).map_or(false, |v| v <= end)
             && strings_start.checked_add(strings_size).map_or(false, |v| v <= end) {
+            dotnet_types = parse_dotnet_type_rows(&bytes[tables_start..tables_start + tables_size], &bytes[strings_start..strings_start + strings_size]);
             let heap_sizes = bytes[tables_start + 6];
             let valid = u64::from_le_bytes(bytes[tables_start + 8..tables_start + 16].try_into().unwrap());
             let mut rows_cursor = tables_start + 24;
@@ -2437,7 +2540,7 @@ fn inspect_dotnet_metadata(bytes: &[u8], sections: &[PeSection], clr_rva: Option
             }
         }
     }
-    (if version.is_empty() { None } else { Some(version) }, streams, module_name)
+    (if version.is_empty() { None } else { Some(version) }, streams, module_name, dotnet_types)
 }
 
 /// Parses PE/COFF headers and section metadata. It does not execute or modify the DLL.
@@ -2567,7 +2670,7 @@ pub fn parse_pe_headers(bytes: &[u8]) -> Result<PeReport, String> {
     }
 
     let clr_directory_rva = data_directory(14).filter(|(rva, size)| *rva != 0 && *size >= 16).map(|(rva, _)| rva);
-    let (dotnet_metadata_version, dotnet_metadata_streams, dotnet_module_name) =
+    let (dotnet_metadata_version, dotnet_metadata_streams, dotnet_module_name, dotnet_types, dotnet_types) =
         inspect_dotnet_metadata(bytes, &sections, clr_directory_rva);
 
     Ok(PeReport {
