@@ -2432,7 +2432,9 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8]) -> Vec<DotNetTypeInfo> 
             .and_then(|v| table_cursor.checked_add(v)) { Some(v) => v, None => return Vec::new() };
         table_cursor = size;
     }
-    if counts[2] == 0 || counts[6] == 0 { return Vec::new(); }
+    // Unoptimized #- metadata may contain FieldPtr/MethodPtr indirection tables.
+    // Keep this first implementation conservative rather than mislabeling rows.
+    if counts[2] == 0 || counts[6] == 0 || counts[3] != 0 || counts[5] != 0 { return Vec::new(); }
     if table_cursor > tables.len() { return Vec::new(); }
     let type_row = row_sizes[2];
     let method_row = row_sizes[6];
