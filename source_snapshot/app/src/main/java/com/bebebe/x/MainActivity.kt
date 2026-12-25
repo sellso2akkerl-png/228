@@ -1022,7 +1022,9 @@ class MainActivity : Activity() {
 
                         // Android не предоставляет стандартный JDK ClasspathTypeLoader
                         // (он зависит от sun.misc.URLClassPath). Загружаем целевой CLASS
-                        val classBytes = classFile.readBytes()
+                        val classBytes = checkNotNull(
+                            RustBridge.nativeReadClassBytes(classFile.absolutePath)
+                        ) { "Rust не смог прочитать CLASS (пустой файл или превышен лимит 16 МиБ)" }
                         val internalName = RustBridge.nativeClassName(classBytes).also { name ->
                             check(!name.startsWith("ERROR:")) { name }
                         }
