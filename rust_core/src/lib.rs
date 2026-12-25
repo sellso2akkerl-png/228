@@ -2450,6 +2450,7 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections:
     let coded_w = |max_rows: u32, tag_bits: u32| if max_rows < (1u32 << (16 - tag_bits)) { 2usize } else { 4usize };
     let resolution_scope_w = coded_w(*[counts[0], counts[26], counts[35], counts[1]].iter().max().unwrap(), 2);
     let typedef_or_ref_w = coded_w(*[counts[2], counts[1], counts[27]].iter().max().unwrap(), 2);
+    let member_ref_parent_w = coded_w(*[counts[2], counts[1], counts[26], counts[6], counts[27]].iter().max().unwrap(), 3);
     let row_sizes = [
         2 + str_w + 3 * guid_w,
         resolution_scope_w + 2 * str_w,
@@ -2458,10 +2459,14 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections:
         2 + str_w + blob_w,
         index_w(6),
         8 + str_w + blob_w + index_w(8),
+        index_w(4),
+        4 + str_w + blob_w,
+        index_w(2) + typedef_or_ref_w,
+        member_ref_parent_w + str_w + blob_w,
     ];
-    let mut offsets = [0usize; 7];
+    let mut offsets = [0usize; 11];
     let mut table_cursor = cursor;
-    for id in 0..7 {
+    for id in 0..11 {
         offsets[id] = table_cursor;
         let size = match row_sizes[id].checked_mul(counts[id] as usize)
             .and_then(|v| table_cursor.checked_add(v)) { Some(v) => v, None => return Vec::new() };
@@ -2471,6 +2476,12 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections:
     // Keep this first implementation conservative rather than mislabeling rows.
     if counts[2] == 0 || counts[6] == 0 || counts[3] != 0 || counts[5] != 0 { return Vec::new(); }
     if table_cursor > tables.len() { return Vec::new(); }
+    let mut member_ref_names = vec![None; (counts[10] as usize).min(65_536) + 1];
+    for rid in 1..member_ref_names.len() {
+        let row = offsets[10] + (rid - 1) * row_sizes[10];
+        let Some(name_idx) = read_heap_index(tables, row + member_ref_parent_w, str_w) else { break; };
+        member_ref_names[rid] = heap_string(strings, name_idx, 512).filter(|name| !name.is_empty());
+    }
     let type_row = row_sizes[2];
     let method_row = row_sizes[6];
     let method_name_offset = 8;
@@ -2514,7 +2525,7 @@ fn parse_dotnet_type_rows(tables: &[u8], strings: &[u8], image: &[u8], sections:
                         method_rvas.push(method_rva);
                         method_il_sizes.push(read_dotnet_method_body_size(image, sections, method_rva));
                         method_il_prefixes.push(read_dotnet_method_il_prefix(image, sections, method_rva));
-                        method_il_instructions.push(read_dotnet_method_il_prefix(image, sections, method_rva).and_then(|_| decode_dotnet_il_prefix(image, sections, method_rva, &method_token_names)));
+                        method_il_instructions.push(read_dotnet_method_il_prefix(image, sections, method_rva).and_then(|_| decode_dotnet_il_prefix(image, sections, method_rva, &method_token_names, &member_ref_names)));
                         total_methods += 1;
                     }
                 }
@@ -2618,7 +2629,7 @@ fn read_dotnet_method_body_size(image: &[u8], sections: &[PeSection], method_rva
 
 /// Decodes a bounded prefix of common ECMA-335 IL instructions. Unknown opcodes are
 /// represented as bytes and decoding stops rather than guessing their operand width.
-fn decode_dotnet_il_prefix(image: &[u8], sections: &[PeSection], method_rva: u32, method_token_names: &[Option<String>]) -> Option<Vec<String>> {
+fn decode_dotnet_il_prefix(image: &[u8], sections: &[PeSection], method_rva: u32, method_token_names: &[Option<String>], member_ref_names: &[Option<String>]) -> Option<Vec<String>> {
     if method_rva == 0 { return None; }
     let offset = pe_rva_to_offset(method_rva, sections, image.len())?;
     let first = *image.get(offset)?;
@@ -2666,6 +2677,7 @@ fn decode_dotnet_il_prefix(image: &[u8], sections: &[PeSection], method_rva: u32
             let token=u32::from_le_bytes(bytes.try_into().ok()?);
             let table=(token >> 24) as u8; let rid=(token & 0x00FF_FFFF) as usize;
             if table==0x06 { method_token_names.get(rid).and_then(|v|v.as_deref()).map(|name|format!("0x{token:08X} ({name})")).unwrap_or_else(||format!("0x{token:08X}")) }
+            else if table==0x0A { member_ref_names.get(rid).and_then(|v|v.as_deref()).map(|name|format!("0x{token:08X} ({name})")).unwrap_or_else(||format!("0x{token:08X}")) }
             else { format!("0x{token:08X}") }
         } else {bytes.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("")};
         out.push(if rendered.is_empty(){format!("IL_{at:04X}: {name}")}else{format!("IL_{at:04X}: {name} {rendered}")});
