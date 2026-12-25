@@ -1635,10 +1635,7 @@ class MainActivity : Activity() {
                     root.absolutePath,
                     nativeZip.absolutePath
                 )
-                val resultJson = JSONObject(nativeResult)
-                if (resultJson.has("error")) {
-                    error(resultJson.optString("error", "Ошибка Rust-упаковки"))
-                }
+                // Rust validates the structured ZIP result and builds the user-facing summary.
                 val summary = RustBridge.nativeSummarizeResourceExport(nativeResult)
                 if (summary.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
                     error(summary.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
