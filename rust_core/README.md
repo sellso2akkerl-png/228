@@ -157,3 +157,14 @@ non-empty lines, approximate type declarations and known decompiler warning
 phrases, then writes `engine_comparison.csv` and copies the selected source
 into `decompiled_best`. This remains a heuristic quality ranking, not proof
 that the selected source is semantically correct or compilable.
+
+
+## File listing and recovered project generation
+
+Result-tree enumeration is provided by the bounded Rust directory walker and
+used by the Android UI for file lists and decompiler inputs. The recovered
+Gradle project scaffold is also assembled by Rust: it copies the selected
+best Java sources, JAR dependencies, allowlisted directory trees used as
+assets/payload, and writes the Gradle files, manifest, workflow and recovery
+report. Copying is limited to 20,000 files and 512 MiB. The result remains a
+reconstruction scaffold, not a byte-for-byte recovery of the original project.
