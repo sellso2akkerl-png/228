@@ -723,11 +723,18 @@ pub fn compare_decompiler_outputs(root:&Path)->Result<serde_json::Value,String>{
     Ok(serde_json::json!({"best_count":best_count,"comparison_rows":rows,"cfr_java_count":cfr_java}))
 }
 
+/// Lists files with an optional comma-separated set of extensions in one bounded traversal.
 pub fn list_directory_files(root:&Path,extension:&str)->Result<Vec<String>,String>{
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     let mut files=collect_all_files(&root,100_000)?;
-    if !extension.trim().is_empty(){
-        files.retain(|p|p.extension().and_then(|v|v.to_str()).map(|v|v.eq_ignore_ascii_case(extension)).unwrap_or(false));
+    let extensions: Vec<String> = extension.split(',')
+        .map(|value| value.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .collect();
+    if !extensions.is_empty(){
+        files.retain(|p|p.extension().and_then(|v|v.to_str())
+            .map(|value| extensions.iter().any(|ext| value.eq_ignore_ascii_case(ext)))
+            .unwrap_or(false));
     }
     Ok(files.into_iter().map(|p|p.strip_prefix(&root).unwrap_or(&p).to_string_lossy().replace('\\',"/")).collect())
 }
@@ -2041,6 +2048,18 @@ mod tests {
         assert!(b.path().join("dependency_report.txt").is_file());
         assert_eq!(search_directory_text(b.path(),"Sample").unwrap().len(),1);
         assert_eq!(list_directory_files(b.path(),"class").unwrap().len(),2);
+    }
+
+    #[test]
+    fn lists_multiple_extensions_in_one_traversal() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("A.CLASS"), b"class").unwrap();
+        fs::write(root.path().join("lib.jar"), b"jar").unwrap();
+        fs::write(root.path().join("readme.txt"), b"text").unwrap();
+        let found = list_directory_files(root.path(), "class, jar").unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().any(|path| path.eq_ignore_ascii_case("A.CLASS")));
+        assert!(found.iter().any(|path| path == "lib.jar"));
     }
 
     #[test]
