@@ -340,6 +340,8 @@ pub struct ClassFieldInfo {
     pub descriptor: String,
     pub access_flags: u16,
     pub attributes: Vec<String>,
+    pub constant_value_index: Option<u16>,
+    pub signature: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -349,6 +351,8 @@ pub struct ClassMethodInfo {
     pub access_flags: u16,
     pub attributes: Vec<String>,
     pub code_attribute_bytes: Option<u32>,
+    pub signature: Option<String>,
+    pub declared_exceptions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -461,6 +465,8 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
         let descriptor_index = class_u16(bytes, &mut pos)?;
         let attribute_count = class_u16(bytes, &mut pos)?;
         let mut attributes = Vec::with_capacity(attribute_count as usize);
+        let mut constant_value_index = None;
+        let mut field_signature = None;
         for _ in 0..attribute_count {
             let attribute_name = cp_utf8(&pool, class_u16(bytes, &mut pos)?)?;
             let length_bytes = bytes.get(pos..pos.checked_add(4).ok_or("Field attribute offset overflow")?)
@@ -469,6 +475,12 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
             pos += 4;
             let end = pos.checked_add(attribute_length as usize).ok_or("Field attribute length overflow")?;
             if end > bytes.len() { return Err("Field attribute exceeds CLASS file".to_owned()); }
+            if attribute_name == "ConstantValue" && attribute_length == 2 {
+                constant_value_index = Some(u16::from_be_bytes([bytes[pos], bytes[pos + 1]]));
+            } else if attribute_name == "Signature" && attribute_length == 2 {
+                let signature_index = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
+                field_signature = Some(cp_utf8(&pool, signature_index)?);
+            }
             attributes.push(attribute_name);
             pos = end;
         }
@@ -477,6 +489,8 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
             descriptor: cp_utf8(&pool, descriptor_index)?,
             access_flags,
             attributes,
+            constant_value_index,
+            signature: field_signature,
         });
     }
     let methods_count = class_u16(bytes, &mut pos)?;
@@ -488,6 +502,8 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
         let attribute_count = class_u16(bytes, &mut pos)?;
         let mut attributes = Vec::with_capacity(attribute_count as usize);
         let mut code_attribute_bytes = None;
+        let mut method_signature = None;
+        let mut declared_exceptions = Vec::new();
         for _ in 0..attribute_count {
             let attribute_name = cp_utf8(&pool, class_u16(bytes, &mut pos)?)?;
             let length_bytes = bytes.get(pos..pos.checked_add(4).ok_or("Method attribute offset overflow")?)
@@ -497,6 +513,19 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
             let end = pos.checked_add(attribute_length as usize).ok_or("Method attribute length overflow")?;
             if end > bytes.len() { return Err("Method attribute exceeds CLASS file".to_owned()); }
             if attribute_name == "Code" { code_attribute_bytes = Some(attribute_length); }
+            if attribute_name == "Signature" && attribute_length == 2 {
+                let signature_index = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
+                method_signature = Some(cp_utf8(&pool, signature_index)?);
+            } else if attribute_name == "Exceptions" && attribute_length >= 2 {
+                let count = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
+                if 2usize.saturating_add(count.saturating_mul(2)) == attribute_length as usize {
+                    for exception_index in 0..count {
+                        let at = pos + 2 + exception_index * 2;
+                        let class_index = u16::from_be_bytes([bytes[at], bytes[at + 1]]);
+                        declared_exceptions.push(cp_class_name(&pool, class_index)?);
+                    }
+                }
+            }
             attributes.push(attribute_name);
             pos = end;
         }
@@ -506,6 +535,8 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
             access_flags,
             attributes,
             code_attribute_bytes,
+            signature: method_signature,
+            declared_exceptions,
         });
     }
     let class_attribute_count = class_u16(bytes, &mut pos)?;
