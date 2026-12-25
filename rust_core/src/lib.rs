@@ -4313,6 +4313,21 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeRecoveredProj
 
 #[cfg(target_os = "android")]
 #[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDirectorySearch(
+    mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
+    raw_json: jni::objects::JString, query: jni::objects::JString
+) -> jni::sys::jstring {
+    let raw = env.get_string(&raw_json).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string());
+    let term = env.get_string(&query).map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string());
+    let result = raw.and_then(|raw| term.and_then(|term| summarize_directory_search(&raw, &term)));
+    let output = result.unwrap_or_else(|error| format!("[BEBEBE_RUST_SEARCH_ERROR] {error}"));
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
 pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDirectoryAnalysis(
     mut env: jni::JNIEnv, _receiver: jni::objects::JObject, raw_json: jni::objects::JString
 ) -> jni::sys::jstring {
