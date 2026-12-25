@@ -131,3 +131,19 @@ Storage Access Framework. Those platform operations remain Kotlin glue; archive
 walking, content inspection, comparison and ZIP construction/extraction are Rust.
 Directory comparison and export skip symbolic links. Filesystem race resistance
 depends on the platform filesystem; this is not a claim of race-free extraction.
+
+
+## JVM invocation analysis
+
+The former Kotlin ASM structural stage and protection analysis now run in Rust.
+The Rust parser validates CLASS structures, reads method declarations and
+decodes direct JVM invoke instructions into method-level call edges. It writes
+`asm_analysis.csv`, `protection_method_map.txt`, `protection_class_map.txt`,
+`protection_api_map.txt`, `protection_entry_points.txt` and
+`protection_coverage_report.txt`.
+
+This is a purpose-built bounded parser, not a full ASM replacement: it does
+not model control-flow reachability, fully resolve bootstrap method handles,
+reflection, dynamically generated code, DEX or native instructions. Entry
+points are name-based candidates only. Direct invocation links do not prove
+that a method is reachable or executed.
