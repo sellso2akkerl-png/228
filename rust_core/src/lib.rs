@@ -1671,6 +1671,8 @@ mod tests {
         let relative=write_decompiler_java(root.path(),"cfr","pkg/Demo","package sample.test;\npublic class Demo {}").unwrap();
         assert_eq!(relative,"sample/test/Demo.java");
         assert!(root.path().join("decompiled/sample/test/Demo.java").is_file());
+        let dotted=write_decompiler_java(root.path(),"cfr","sample.pkg.Dotted","class Dotted {}").unwrap();
+        assert_eq!(dotted,"sample/pkg/Dotted.java");
         assert!(write_decompiler_java(root.path(),"unknown","Demo","class Demo {}").is_err());
     }
 
