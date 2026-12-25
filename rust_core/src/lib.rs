@@ -264,6 +264,74 @@ fn collect_files_limited(dir: &Path, extension: &str, out: &mut Vec<PathBuf>, li
     Ok(())
 }
 
+
+/// Static protection indicators over extracted CLASS files; no method-level CFG.
+pub fn scan_class_directory_protection(root: &Path) -> Result<ProtectionScanReport, String> {
+    if !root.is_dir() { return Err("Analysis directory does not exist".to_owned()); }
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let mut class_files = Vec::new();
+    collect_files_limited(&root, "class", &mut class_files, 20_000)?;
+    let mut report = ProtectionScanReport {
+        classes_scanned: 0,
+        classes_with_parse_errors: 0,
+        indicators: INDICATOR_RULES.iter().map(|(category, _)| ProtectionIndicator {
+            category: (*category).to_owned(), matching_classes: 0, matched_strings: Vec::new()
+        }).collect(),
+        limitations: vec![
+            "Only JVM CLASS constant-pool UTF-8 strings are inspected; method instructions and control flow are not analyzed.".to_owned(),
+            "DEX bytecode, native machine code, runtime state and remote components are outside this report.".to_owned(),
+            "A matching string is a heuristic clue, not proof of an active feature; no match does not prove absence.".to_owned(),
+            "The scan is bounded to 20,000 CLASS files, 8 MiB per file and 512 MiB total input.".to_owned(),
+        ],
+    };
+    let mut total_read = 0u64;
+    let mut obfuscated_names = 0usize;
+    for file in class_files {
+        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        if metadata.len() > 8 * 1024 * 1024 { report.classes_with_parse_errors += 1; continue; }
+        total_read = total_read.saturating_add(metadata.len());
+        if total_read > MAX_TOTAL_UNCOMPRESSED {
+            report.limitations.push("Scan stopped at the 512 MiB total input limit.".to_owned());
+            break;
+        }
+        let relative = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().replace('\\', "/");
+        let bytes = match fs::read(&file) {
+            Ok(value) => value,
+            Err(_) => { report.classes_with_parse_errors += 1; continue; }
+        };
+        let parsed = match inspect_class_strings(&bytes, &relative) {
+            Ok(value) => value,
+            Err(_) => { report.classes_with_parse_errors += 1; continue; }
+        };
+        report.classes_scanned += 1;
+        let joined = parsed.utf8_constants.join("\\n").to_ascii_lowercase();
+        for (indicator, (_, needles)) in report.indicators.iter_mut().zip(INDICATOR_RULES.iter()) {
+            let matched: Vec<&str> = needles.iter().copied().filter(|needle| joined.contains(&needle.to_ascii_lowercase())).collect();
+            if !matched.is_empty() {
+                indicator.matching_classes += 1;
+                for needle in matched {
+                    if indicator.matched_strings.len() < 12 && !indicator.matched_strings.iter().any(|v| v == needle) {
+                        indicator.matched_strings.push((*needle).to_owned());
+                    }
+                }
+            }
+        }
+        let name = file.file_stem().and_then(|v| v.to_str()).unwrap_or("");
+        if name.len() <= 2 || (name.len() <= 3 && name.chars().all(|ch| "IlO0_123456789".contains(ch))) {
+            obfuscated_names += 1;
+        }
+    }
+    report.indicators.push(ProtectionIndicator {
+        category: "obfuscated_class_names".to_owned(),
+        matching_classes: obfuscated_names, matched_strings: Vec::new(),
+    });
+    let mut output = String::new();
+    write_protection_report(&report, &mut output)?;
+    output.push_str(&format!("\\nShort/ambiguous CLASS filenames: {}\\n", obfuscated_names));
+    fs::write(root.join("protection_rust_report.txt"), output).map_err(|e| e.to_string())?;
+    Ok(report)
+}
+
 fn write_inventory_outputs(root: &Path, summary: &ModuleInventorySummary) -> Result<(), String> {
     let csv_path = root.join("module_inventory.csv");
     let mut csv_file = File::create(csv_path).map_err(|e| e.to_string())?;
@@ -903,6 +971,20 @@ mod tests {
 
 
     #[test]
+
+    #[test]
+    fn scans_protection_indicators_from_extracted_class_directory() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("classes")).unwrap();
+        let mut bytes = vec![0xCA,0xFE,0xBA,0xBE,0,0,0,61,0,2,1,0,0,24];
+        bytes.extend_from_slice(b"java/lang/reflect/Method");
+        fs::write(root.path().join("classes/Sample.class"), bytes).unwrap();
+        let report = scan_class_directory_protection(root.path()).unwrap();
+        assert_eq!(report.classes_scanned, 1);
+        assert!(report.indicators.iter().any(|v| v.category == "reflection_dynamic_calls" && v.matching_classes == 1));
+        assert!(root.path().join("protection_rust_report.txt").is_file());
+    }
+
     fn creates_module_inventory_reports_from_json_and_java() {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("decompiled/example")).unwrap();
@@ -1774,6 +1856,29 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeModuleInventory
             "no_evidence": summary.no_evidence,
             "premium_count": summary.premium_count,
             "hidden_count": summary.hidden_count
+        })).map_err(|e| e.to_string()));
+    let output = result.unwrap_or_else(|error| serde_json::json!({"error": error}).to_string());
+    match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
+}
+
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeProtectionDirectory(
+    mut env: jni::JNIEnv,
+    _receiver: jni::objects::JObject,
+    root_path: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = env.get_string(&root_path)
+        .map(|value| value.to_string_lossy().into_owned())
+        .map_err(|error| error.to_string())
+        .and_then(|path| scan_class_directory_protection(Path::new(&path)))
+        .and_then(|report| serde_json::to_string(&serde_json::json!({
+            "classes_scanned": report.classes_scanned,
+            "classes_with_parse_errors": report.classes_with_parse_errors,
+            "indicators": report.indicators,
+            "limitations": report.limitations,
+            "report_file": "protection_rust_report.txt"
         })).map_err(|e| e.to_string()));
     let output = result.unwrap_or_else(|error| serde_json::json!({"error": error}).to_string());
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
