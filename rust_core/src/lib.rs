@@ -1681,6 +1681,14 @@ mod tests {
             decode_dotnet_il_prefix(&image, &[section.clone()], 0x2020, &names, &[]).unwrap(),
             vec!["IL_0000: call 0x06000001 (TargetMethod)", "IL_0005: ret"]
         );
+        // A MemberRef token should resolve through the bounded MemberRef name table.
+        image[0x60] = (6 << 2) | 0x2;
+        image[0x61..0x67].copy_from_slice(&[0x6F, 0x01, 0x00, 0x00, 0x0A, 0x2A]);
+        let member_refs = vec![None, Some("ExternalCall".to_owned())];
+        assert_eq!(
+            decode_dotnet_il_prefix(&image, &[section.clone()], 0x2040, &[], &member_refs).unwrap(),
+            vec!["IL_0000: callvirt 0x0A000001 (ExternalCall)", "IL_0005: ret"]
+        );
         image[0x30..0x32].copy_from_slice(&(3u16 << 12 | 0x3).to_le_bytes());
         image[0x34..0x38].copy_from_slice(&7u32.to_le_bytes());
         assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2010), Some(7));
