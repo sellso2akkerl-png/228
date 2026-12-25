@@ -683,13 +683,8 @@ class MainActivity : Activity() {
                 }
                 resultDir = destination
 
-                val classFiles = destination.walkTopDown()
-                    .filter { it.isFile && it.extension.equals("class", true) }
-                    .toList()
-
-                val jarFiles = destination.walkTopDown()
-                    .filter { it.isFile && it.extension.equals("jar", true) }
-                    .toList()
+                val classFiles = filesUnder(destination, "class")
+                val jarFiles = filesUnder(destination, "jar")
 
                 val javaDir = File(destination, "decompiled")
                 javaDir.mkdirs()
@@ -1334,13 +1329,19 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun filesUnder(root: File, extension: String = ""): List<File> {
+        if (!root.isDirectory) return emptyList()
+        val raw = RustBridge.nativeListFiles(root.absolutePath, extension)
+        val paths = org.json.JSONArray(raw)
+        return (0 until paths.length()).mapNotNull { index ->
+            val relative = paths.optString(index)
+            if (relative.isBlank()) null else File(root, relative)
+        }
+    }
+
     private fun allFiles(): List<File> {
         val root = resultDir ?: return emptyList()
-        if (!root.exists()) return emptyList()
-
-        return root.walkTopDown()
-            .filter { it.isFile }
-            .toList()
+        return filesUnder(root)
     }
 
     private fun showFiles() {
@@ -1369,9 +1370,10 @@ class MainActivity : Activity() {
             return
         }
 
-        val javaFiles = root.walkTopDown()
-            .filter { it.isFile && it.extension.equals("java", true) }
-            .toList()
+        val javaFiles = try { filesUnder(root, "java") } catch (e: Throwable) {
+            showResult("Не удалось получить список Java-файлов из Rust: ${e.message}")
+            return
+        }
 
         if (javaFiles.isEmpty()) {
             showResult("Java-файлы пока не найдены.")
