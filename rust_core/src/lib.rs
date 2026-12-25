@@ -2403,14 +2403,20 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeProtectionDirec
     let result = env.get_string(&root_path)
         .map(|value| value.to_string_lossy().into_owned())
         .map_err(|error| error.to_string())
-        .and_then(|path| scan_class_directory_protection(Path::new(&path)))
-        .and_then(|report| serde_json::to_string(&serde_json::json!({
-            "classes_scanned": report.classes_scanned,
-            "classes_with_parse_errors": report.classes_with_parse_errors,
-            "indicators": report.indicators,
-            "limitations": report.limitations,
-            "report_file": "protection_rust_report.txt"
-        })).map_err(|e| e.to_string()));
+        .and_then(|path| {
+            let root=Path::new(&path);
+            let report=scan_class_directory_protection(root)?;
+            let graph=analyze_class_directory_graph(root)?;
+            let _=fs::copy(root.join("protection_rust_report.txt"),root.join("protection_analysis_report.txt"));
+            serde_json::to_string(&serde_json::json!({
+                "classes_scanned":report.classes_scanned,
+                "classes_with_parse_errors":report.classes_with_parse_errors,
+                "indicators":report.indicators,
+                "limitations":report.limitations,
+                "graph":graph,
+                "report_file":"protection_analysis_report.txt"
+            })).map_err(|e|e.to_string())
+        });
     let output = result.unwrap_or_else(|error| serde_json::json!({"error": error}).to_string());
     match env.new_string(output) { Ok(value) => value.into_raw(), Err(_) => std::ptr::null_mut() }
 }
