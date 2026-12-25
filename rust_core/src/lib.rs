@@ -2026,9 +2026,6 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeInspectArchive(
 /// Extracts allowlisted non-executable resources through the Rust core.
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn 
-#[cfg(target_os = "android")]
-#[no_mangle]
 pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeExtractArchive(
     mut env: jni::JNIEnv, _receiver: jni::objects::JObject,
     archive_path: jni::objects::JString, output_dir: jni::objects::JString
@@ -2042,7 +2039,9 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeExtractArchive(
     match env.new_string(out){Ok(v)=>v.into_raw(),Err(_)=>std::ptr::null_mut()}
 }
 
-Java_com_bebebe_x_RustBridge_nativeExtractResources(
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeExtractResources(
     mut env: jni::JNIEnv,
     _receiver: jni::objects::JObject,
     archive_path: jni::objects::JString,
