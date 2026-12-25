@@ -701,8 +701,14 @@ class MainActivity : Activity() {
                 }
                 resultDir = destination
 
-                val classFiles = filesUnder(destination, "class")
-                val jarFiles = filesUnder(destination, "jar")
+                // Ask Rust for both dependency/source sets in one bounded directory traversal.
+                val archiveCodeFiles = filesUnder(destination, "class,jar")
+                val classFiles = archiveCodeFiles.filter {
+                    it.extension.equals("class", ignoreCase = true)
+                }
+                val jarFiles = archiveCodeFiles.filter {
+                    it.extension.equals("jar", ignoreCase = true)
+                }
 
                 val javaDir = File(destination, "decompiled")
                 javaDir.mkdirs()
