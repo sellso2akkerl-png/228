@@ -1142,10 +1142,15 @@ class MainActivity : Activity() {
                 // Сопоставление результатов трёх декомпиляторов.
                 // Все исходные варианты сохраняются; decompiled_best содержит выбор эвристики.
                 setStatus("Rust: сравнение качества результатов декомпиляторов…")
-                val comparison = JSONObject(RustBridge.nativeCompareDecompilerOutputs(destination.absolutePath))
-                if (comparison.has("error")) error(comparison.optString("error"))
-                val bestCount = comparison.optInt("best_count")
-                val comparisonRows = comparison.optInt("comparison_rows")
+                val rawComparison = RustBridge.nativeCompareDecompilerOutputs(destination.absolutePath)
+                val comparison = RustBridge.nativeSummarizeDecompilerComparison(rawComparison)
+                if (comparison.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
+                    error(comparison.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
+                }
+                val comparisonCounts = comparison.split(",", limit = 2)
+                check(comparisonCounts.size == 2) { "Некорректная сводка сравнения Rust" }
+                val bestCount = comparisonCounts[0].toInt()
+                val comparisonRows = comparisonCounts[1].toInt()
                 val javaCount = filesUnder(javaDir, "java").size
                 updateProgress("Сравнение результатов завершено", comparisonRows, comparisonRows, compareStage)
 
