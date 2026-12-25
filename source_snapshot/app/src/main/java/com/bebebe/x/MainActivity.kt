@@ -1128,18 +1128,22 @@ class MainActivity : Activity() {
 
                 // Rust performs bounded CLASS structure validation and writes asm_analysis.csv.
                 setStatus("Rust · проверка структуры CLASS и графа вызовов…")
-                val rustStructure = try {
-                    JSONObject(RustBridge.nativeAnalyzeProtectionDirectory(destination.absolutePath))
+                val graphSummary = try {
+                    val rawStructure = RustBridge.nativeAnalyzeProtectionDirectory(destination.absolutePath)
+                    RustBridge.nativeSummarizeProtectionGraph(rawStructure, classFiles.size)
                 } catch (error: Throwable) {
-                    JSONObject().put("error", error.message ?: error.javaClass.simpleName)
+                    "[BEBEBE_RUST_GRAPH_ERROR] " + (error.message ?: error.javaClass.simpleName)
                 }
-                val rustGraph = rustStructure.optJSONObject("graph")
-                val asmOk = rustGraph?.optInt("classes_parsed", 0) ?: 0
-                val asmErrors = rustGraph?.optInt("classes_with_errors", classFiles.size - asmOk)
-                    ?: classFiles.size
-                if (rustStructure.has("error")) {
-                    File(destination, "asm_analysis.csv").writeText("file,status\\nERROR,\"${rustStructure.optString("error")}\"\\n")
+                val graphErrorPrefix = "[BEBEBE_RUST_GRAPH_ERROR]"
+                val graphError = graphSummary.startsWith(graphErrorPrefix)
+                val graphCounts = if (graphError) emptyList() else graphSummary.split(",", limit = 2)
+                if (graphError) {
+                    val message = graphSummary.removePrefix(graphErrorPrefix).trim()
+                    File(destination, "asm_analysis.csv").writeText("file,status\\nERROR,\"$message\"\\n")
                 }
+                check(graphError || graphCounts.size == 2) { "Некорректная сводка графа Rust" }
+                val asmOk = if (graphError) 0 else graphCounts[0].toInt()
+                val asmErrors = if (graphError) classFiles.size else graphCounts[1].toInt()
                 updateProgress("Rust · структура CLASS завершена", classFiles.size, classFiles.size, asmStage)
 
                 // Сопоставление результатов трёх декомпиляторов.
