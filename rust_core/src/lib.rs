@@ -1662,6 +1662,22 @@ mod tests {
     }
 
     #[test]
+    fn reads_tiny_and_fat_dotnet_method_body_sizes() {
+        let section = PeSection {
+            name: ".text".to_owned(), virtual_size: 0x100, virtual_address: 0x2000,
+            raw_size: 0x100, raw_pointer: 0x20, characteristics: 0,
+        };
+        let mut image = vec![0u8; 0x120];
+        image[0x20] = (5 << 2) | 0x2; // tiny header: five IL bytes
+        assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2000), Some(5));
+        image[0x30..0x32].copy_from_slice(&(3u16 << 12 | 0x3).to_le_bytes());
+        image[0x34..0x38].copy_from_slice(&7u32.to_le_bytes());
+        assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2010), Some(7));
+        image[0x34..0x38].copy_from_slice(&(2 * 1024 * 1024u32).to_le_bytes());
+        assert_eq!(read_dotnet_method_body_size(&image, &[section], 0x2010), None);
+    }
+
+    #[test]
     fn extracts_dotnet_type_and_method_names_from_metadata_tables() {
         let mut strings = vec![0u8];
         let module_name = strings.len(); strings.extend_from_slice(b"Sample.dll\0");
