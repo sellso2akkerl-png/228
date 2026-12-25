@@ -48,6 +48,7 @@ object RustBridge {
     external fun nativeSummarizeDirectoryAnalysis(rawJson: String): String
 
     external fun nativeCompareDirectories(firstDirectory: String, secondDirectory: String, reportDirectory: String): String
+    external fun nativeSummarizeDirectoryComparison(rawJson: String): String
 
     external fun nativeSearchDirectory(resultDirectory: String, query: String): String
 
