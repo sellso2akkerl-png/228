@@ -1050,15 +1050,10 @@ class MainActivity : Activity() {
                 if (classIndexJar.exists()) {
                     check(classIndexJar.delete()) { "Не удалось обновить индекс классов Procyon" }
                 }
-                ZipOutputStream(BufferedOutputStream(FileOutputStream(classIndexJar))).use { zip ->
-                    classFiles.forEach { indexedClass ->
-                        val entryName = indexedClass.relativeTo(destination).path
-                            .replace(File.separatorChar, '/')
-                        zip.putNextEntry(ZipEntry(entryName))
-                        indexedClass.inputStream().use { input -> input.copyTo(zip) }
-                        zip.closeEntry()
-                    }
-                }
+                val indexResult = JSONObject(
+                    RustBridge.nativeCreateClassIndexJar(destination.absolutePath, classIndexJar.absolutePath)
+                )
+                if (indexResult.has("error")) error(indexResult.optString("error"))
 
                 classFiles.forEachIndexed { index, classFile ->
                     val openedProcyonJars = mutableListOf<JarFile>()
