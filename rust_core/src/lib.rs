@@ -2861,7 +2861,7 @@ pub fn write_decompiler_java(root:&Path,engine:&str,class_name:&str,source:&str)
         let trimmed=line.trim();
         trimmed.strip_prefix("package ").and_then(|v|v.strip_suffix(';')).map(str::trim).filter(|v|!v.is_empty())
     });
-    let normalized=class_name.replace('\\'," /").replace(" /","/");
+    let normalized=class_name.replace('\\',"/");
     let normalized=normalized.replace('\\',"/");
     let file_stem=Path::new(&normalized).file_stem().and_then(|v|v.to_str()).unwrap_or("Unknown");
     let simple=safe_java_identifier(file_stem);
