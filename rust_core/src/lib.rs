@@ -363,7 +363,7 @@ mod tests {
         let mut bytes = vec![0u8; 0x80 + 4 + 20 + 240 + 40];
         bytes[0..2].copy_from_slice(b"MZ");
         bytes[0x3c..0x40].copy_from_slice(&(0x80u32).to_le_bytes());
-        bytes[0x80..0x84].copy_from_slice(b"PE\\0\\0");
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
         let coff = 0x84;
         bytes[coff..coff + 2].copy_from_slice(&(0x8664u16).to_le_bytes());
         bytes[coff + 2..coff + 4].copy_from_slice(&(1u16).to_le_bytes());
@@ -704,7 +704,7 @@ pub fn parse_pe_headers(bytes: &[u8]) -> Result<PeReport, String> {
     if bytes.get(0..2) != Some(b"MZ") { return Err("Missing MZ signature".to_owned()); }
     let pe_offset = read_u32_le(bytes, 0x3c)? as usize;
     let signature_end = pe_offset.checked_add(4).ok_or("PE offset overflow")?;
-    if bytes.get(pe_offset..signature_end) != Some(b"PE\\0\\0") {
+    if bytes.get(pe_offset..signature_end) != Some(b"PE\0\0") {
         return Err("Missing PE signature".to_owned());
     }
     let coff = pe_offset.checked_add(4).ok_or("PE offset overflow")?;
