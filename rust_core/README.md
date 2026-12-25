@@ -96,5 +96,9 @@ Procyon output directories, then writes `module_categories_report.txt`,
 Limits are 10,000 JSON files (5 MiB each), 20,000 Java files (2 MiB each),
 with at most five evidence paths per catalog entry. Symlinks are skipped while
 walking directories. Catalog names are matched statically against Java paths
-and text; a match is not proof of an implemented or active feature. Obfuscation,
-dynamic registration and different naming can cause false negatives.
+and text. The legacy keyword-based category hints (Combat, Misc, Movement,
+Player, Render, World, Exploit and Utility) are also retained in the text
+report. A match is not proof of an implemented or active feature. Obfuscation,
+dynamic registration and different naming can cause false negatives. The JNI
+response contains aggregate counters only, keeping large entry lists out of the
+Kotlin heap.
