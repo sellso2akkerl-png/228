@@ -378,7 +378,8 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     Ok(summary)
 }
 
-/// Static protection indicators over extracted CLASS files; no method-level CFG.
+/// Static protection indicators over extracted CLASS files. Method-level invocation
+/// analysis is performed by analyze_class_directory_graph; this string scan remains heuristic.
 pub fn scan_class_directory_protection(root: &Path) -> Result<ProtectionScanReport, String> {
     if !root.is_dir() { return Err("Analysis directory does not exist".to_owned()); }
     let root = root.canonicalize().map_err(|e| e.to_string())?;
@@ -391,9 +392,11 @@ pub fn scan_class_directory_protection(root: &Path) -> Result<ProtectionScanRepo
             category: (*category).to_owned(), matching_classes: 0, matched_strings: Vec::new()
         }).collect(),
         limitations: vec![
-            "Only JVM CLASS constant-pool UTF-8 strings are inspected; method instructions and control flow are not analyzed.".to_owned(),
+            "Protection indicators are heuristic matches against CLASS constant-pool UTF-8 strings; they are not proof that a feature is active.".to_owned(),
+            "A separate JVM bytecode pass records direct invoke instructions and method links, but does not yet build control-flow graphs or prove reachability.".to_owned(),
+            "Reflection targets, invokedynamic bootstrap handles, runtime-generated code and indirect dispatch are not fully resolved.".to_owned(),
             "DEX bytecode, native machine code, runtime state and remote components are outside this report.".to_owned(),
-            "A matching string is a heuristic clue, not proof of an active feature; no match does not prove absence.".to_owned(),
+            "No matching string or invocation does not prove that a protection feature is absent.".to_owned(),
             "The scan is bounded to 20,000 CLASS files, 8 MiB per file and 512 MiB total input.".to_owned(),
         ],
     };
