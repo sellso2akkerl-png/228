@@ -4004,7 +4004,7 @@ pub fn write_combined_protection_report(root:&Path,report:&ProtectionScanReport,
         graph.invalid_exception_ranges, graph.total_exception_edges
     ));
     summary.push_str(&format!(
-        "\\nJVM STACK-HEIGHT CHECK (ограниченная линейная проверка)\\nМетодов с полностью обработанным линейным стеком: {}\\nОбнаружено underflow: {}\\nМаксимальная наблюдавшаяся высота: {}\\n",
+        "\\nJVM STACK-HEIGHT CHECK (ограниченный анализ потока управления)\\nМетодов с полным анализом поддерживаемого подмножества: {}\\nОбнаружено underflow: {}\\nМаксимальная наблюдавшаяся высота: {}\\n",
         graph.methods_with_complete_stack_analysis, graph.total_stack_underflows, graph.max_observed_stack_height
     ));
     summary.push_str("\nAPI-СЕМЕЙСТВА (прямые инструкции вызова)\n");
