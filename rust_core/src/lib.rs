@@ -1459,6 +1459,7 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
     let mut conditional_branch_count = 0usize;
     let mut switch_count = 0usize;
     let mut invalid_branch_targets = 0usize;
+    let mut pending_branch_targets = Vec::<usize>::new();
     let mut complete = true;
     while pc < code.len() {
         instruction_boundaries.insert(pc);
@@ -1492,7 +1493,7 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
                 for off in offsets {
                     let target=pc as i64+off;
                     if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
-                    else {leaders.insert(target as usize);}
+                    else {leaders.insert(target as usize); pending_branch_targets.push(target as usize);}
                 }
                 if pc+1+pad+12+(n as usize)*4 < code.len(){leaders.insert(pc+1+pad+12+(n as usize)*4);}
                 1+pad+12+(n as usize)*4
@@ -1536,7 +1537,7 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
             };
             let target=pc as i64+offset;
             if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
-            else {leaders.insert(target as usize);}
+            else {leaders.insert(target as usize); pending_branch_targets.push(target as usize);}
             // The instruction after any branch starts a new block, even when
             // an unconditional transfer makes that block unreachable.
             if pc+len<code.len(){leaders.insert(pc+len);}
@@ -1547,6 +1548,9 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
         instruction_count+=1;
     }
     if pc!=code.len(){complete=false;}
+    for target in pending_branch_targets {
+        if !instruction_boundaries.contains(&target) { invalid_branch_targets += 1; }
+    }
     let mut valid_exception_handlers=0usize;
     let mut invalid_exception_ranges=0usize;
     let mut exception_edge_count=0usize;
@@ -2322,6 +2326,11 @@ mod tests {
         let cfg = analyze_jvm_control_flow(&[0xa7, 0x7f, 0xff]);
         assert!(cfg.complete);
         assert_eq!(cfg.invalid_branch_targets, 1);
+
+        // A branch into the operand byte of its own instruction is invalid.
+        let operand_target = analyze_jvm_control_flow(&[0x03, 0x99, 0x00, 0x02, 0xb1]);
+        assert_eq!(operand_target.invalid_branch_targets, 1);
+        assert!(!operand_target.stack_analysis_complete);
     }
 
     #[test]
