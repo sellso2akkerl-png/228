@@ -1511,7 +1511,9 @@ pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
             let target=pc as i64+offset;
             if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
             else {leaders.insert(target as usize);}
-            if is_conditional && pc+len<code.len(){leaders.insert(pc+len);}
+            // The instruction after any branch starts a new block, even when
+            // an unconditional transfer makes that block unreachable.
+            if pc+len<code.len(){leaders.insert(pc+len);}
         } else if matches!(op,0xac..=0xb1|0xbf) {
             if pc+len<code.len(){leaders.insert(pc+len);}
         }
