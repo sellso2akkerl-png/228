@@ -2459,6 +2459,17 @@ mod tests {
     }
 
     #[test]
+    fn graph_counts_duplicate_declared_jvm_class_names() {
+        let root = tempfile::tempdir().unwrap();
+        let bytes = minimal_sentinel_class_bytes();
+        fs::write(root.path().join("First.class"), &bytes).unwrap();
+        fs::write(root.path().join("Second.class"), &bytes).unwrap();
+        let graph = analyze_class_directory_graph(root.path()).unwrap();
+        assert_eq!(graph.classes_parsed, 2);
+        assert_eq!(graph.duplicate_class_names, 1);
+    }
+
+    #[test]
     fn creates_valid_minimal_vineflower_sentinel_class() {
         let bytes=minimal_sentinel_class_bytes();
         let parsed=inspect_class_structure(&bytes).unwrap();
