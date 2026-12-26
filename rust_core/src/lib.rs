@@ -1589,16 +1589,23 @@ fn analyze_linear_jvm_stack_height(code: &[u8]) -> (usize, usize, bool) {
             0x01..=0x08 | 0x0b..=0x0d => (1, 0, 1), // null/int/float constants
             0x10 => (2, 0, 1),                         // bipush
             0x11 => (3, 0, 1),                         // sipush
+            0x15 | 0x17 | 0x19 | 0x36 | 0x38 | 0x3a => (2, if op >= 0x36 { 1 } else { 0 }, if op < 0x36 { 1 } else { 0 }),
+            0x1a..=0x1d | 0x22..=0x25 | 0x2a..=0x2d => (1, 0, 1), // compact category-1 local loads
+            0x3b..=0x3e | 0x43..=0x46 | 0x4b..=0x4e => (1, 1, 0), // compact category-1 local stores
+            0x2e | 0x30 | 0x32..=0x35 => (1, 2, 1), // category-1 array loads
+            0x4f | 0x51 | 0x53..=0x56 => (1, 3, 0), // category-1 array stores
             0x57 => (1, 1, 0),                         // pop
             0x59 => (1, 1, 2),                         // dup (category-1 approximation)
             0x5f => (1, 2, 2),                         // swap
-            0x60 | 0x62 | 0x64 | 0x66 | 0x68 | 0x6a | 0x6c | 0x6e | 0x70 | 0x72 => (1, 2, 1), // int/float arithmetic
+            0x60 | 0x62 | 0x64 | 0x66 | 0x68 | 0x6a | 0x6c | 0x6e | 0x70 | 0x72 | 0x78 | 0x7a | 0x7c | 0x7e | 0x80 | 0x82 => (1, 2, 1), // int/float arithmetic and bitwise
             0x74 | 0x76 => (1, 1, 1),                // int/float negation
             0x84 => (3, 0, 0),                         // iinc
+            0x86 | 0x8b | 0x91..=0x93 => (1, 1, 1), // category-1 numeric conversions
+            0x95 | 0x96 => (1, 2, 1), // float comparisons
             0xb1 => (1, 0, 0),                         // return
             0xac | 0xae | 0xb0 => (1, 1, 0),          // category-1 returns
             0xad | 0xaf | 0xb2..=0xc9 => return (maximum, underflows, false),
-            0x15..=0x19 => return (maximum, underflows, false), // local loads need max_locals context
+            0x16 | 0x18 | 0x1e..=0x21 | 0x26..=0x29 | 0x2f | 0x31 | 0x37 | 0x39 | 0x3f..=0x42 | 0x47..=0x4a | 0x50 | 0x52 => return (maximum, underflows, false), // category-2 values
             _ => return (maximum, underflows, false),
         };
         if pc.saturating_add(len) > code.len() { return (maximum, underflows, false); }
