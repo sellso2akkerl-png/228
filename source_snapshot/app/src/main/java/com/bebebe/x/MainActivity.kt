@@ -724,9 +724,9 @@ class MainActivity : Activity() {
                     val protectionReport = File(destination, "protection_analysis_report.txt")
                     check(protectionReport.isFile) { "Rust не создал отчёт анализа защиты" }
                     File(destination, "protection_analysis_status.txt").writeText(
-                        "Автоматический анализ защиты выполнен перед обычной декомпиляцией.\\n" +
-                            "Отчёт: protection_analysis_report.txt\\n" +
-                            "Режим: только статическая диагностика; исходный архив и классы не изменялись.\\n"
+                        "Автоматический анализ защиты выполнен перед обычной декомпиляцией.\n" +
+                            "Отчёт: protection_analysis_report.txt\n" +
+                            "Режим: только статическая диагностика; исходный архив и классы не изменялись.\n"
                     )
                     setStatus("Анализ защиты завершён; запускается обычная декомпиляция…")
                 } catch (protectionError: Throwable) {
@@ -734,8 +734,8 @@ class MainActivity : Activity() {
                     // CFR/Vineflower/Procyon from processing otherwise valid classes.
                     File(destination, "protection_analysis_status.txt").writeText(
                         "Автоматический анализ защиты не завершён: " +
-                            (protectionError.message ?: protectionError.javaClass.simpleName) + "\\n" +
-                            "Обычная декомпиляция продолжена без диагностического отчёта.\\n"
+                            (protectionError.message ?: protectionError.javaClass.simpleName) + "\n" +
+                            "Обычная декомпиляция продолжена без диагностического отчёта.\n"
                     )
                     setStatus("Анализ защиты недоступен; продолжается обычная декомпиляция…")
                 }
@@ -1177,7 +1177,7 @@ class MainActivity : Activity() {
                 val graphCounts = if (graphError) emptyList() else graphSummary.split(",", limit = 2)
                 if (graphError) {
                     val message = graphSummary.removePrefix(graphErrorPrefix).trim()
-                    File(destination, "asm_analysis.csv").writeText("file,status\\nERROR,\"$message\"\\n")
+                    File(destination, "asm_analysis.csv").writeText("file,status\nERROR,\"$message\"\n")
                 }
                 check(graphError || graphCounts.size == 2) { "Некорректная сводка графа Rust" }
                 val asmOk = if (graphError) 0 else graphCounts[0].toInt()
@@ -1236,8 +1236,8 @@ class MainActivity : Activity() {
                     engine_comparison.csv — оценка вариантов
                     asm_analysis.csv — анализ байткода
 
-                    ${if (vineflowerErrorMessage.isNotBlank()) "ОШИБКА VINEFLOWER:\\n$vineflowerErrorMessage" else ""}
-                    ${if (procyonErrorDetails.isNotBlank()) "ОШИБКИ PROCYON (первые записи):\\n" + procyonErrorDetails.lines().take(18).joinToString("\\n") else ""}
+                    ${if (vineflowerErrorMessage.isNotBlank()) "ОШИБКА VINEFLOWER:\n$vineflowerErrorMessage" else ""}
+                    ${if (procyonErrorDetails.isNotBlank()) "ОШИБКИ PROCYON (первые записи):\n" + procyonErrorDetails.lines().take(18).joinToString("\n") else ""}
                     """.trimIndent()
                 )
 
