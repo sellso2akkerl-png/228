@@ -1489,7 +1489,8 @@ pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
         let is_wide_branch=op==0xc8||op==0xc9;
         if is_short_branch || is_wide_branch {
             branch_count+=1;
-            if (0x99..=0xa6).contains(&op)||op==0xc6||op==0xc7 {conditional_branch_count+=1;}
+            let is_conditional=(0x99..=0xa6).contains(&op)||op==0xc6||op==0xc7;
+            if is_conditional {conditional_branch_count+=1;}
             let offset=if is_wide_branch {
                 i32::from_be_bytes(code[pc+1..pc+5].try_into().unwrap()) as i64
             } else {
@@ -1498,8 +1499,7 @@ pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
             let target=pc as i64+offset;
             if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
             else {leaders.insert(target as usize);}
-            if conditional_branch_count>0 && pc+len<code.len(){leaders.insert(pc+len);}
-            if (op==0xa7||op==0xa8||op==0xc8||op==0xc9) && pc+len<code.len(){leaders.insert(pc+len);}
+            if is_conditional && pc+len<code.len(){leaders.insert(pc+len);}
         } else if matches!(op,0xac..=0xb1|0xbf) {
             if pc+len<code.len(){leaders.insert(pc+len);}
         }
