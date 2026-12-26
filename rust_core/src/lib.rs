@@ -1696,6 +1696,16 @@ mod tests {
             decode_dotnet_il_prefix(&image, &[section.clone()], 0x2040, &[], &member_refs).unwrap(),
             vec!["IL_0000: callvirt 0x0A000001 (ExternalCall)", "IL_0005: ret"]
         );
+        // Common arithmetic and short conditional-branch opcodes retain instruction boundaries.
+        image[0x80] = (7 << 2) | 0x2;
+        image[0x81..0x88].copy_from_slice(&[0x1F, 0x07, 0x17, 0x58, 0x2D, 0x00, 0x2A]);
+        assert_eq!(
+            decode_dotnet_il_prefix(&image, &[section.clone()], 0x2060, &[], &[]).unwrap(),
+            vec![
+                "IL_0000: ldc.i4.s 07", "IL_0002: ldc.i4.1", "IL_0003: add",
+                "IL_0004: brtrue.s 00", "IL_0006: ret"
+            ]
+        );
         image[0x30..0x32].copy_from_slice(&(3u16 << 12 | 0x3).to_le_bytes());
         image[0x34..0x38].copy_from_slice(&7u32.to_le_bytes());
         assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2010), Some(7));
