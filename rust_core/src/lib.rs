@@ -295,7 +295,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     if !root.is_dir(){return Err("Analysis directory does not exist".to_owned());}
     let mut files=Vec::new();collect_files_limited(&root,"class",&mut files,20_000)?;
     let mut total=0u64;let mut methods_set=HashSet::new();let mut method_index_truncated=false;
-    let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,methods:0,invocation_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,method_index_truncated:false,api_families:BTreeMap::new(),methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0,total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0,total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0};
+    let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,methods:0,invocation_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,method_index_truncated:false,api_families:BTreeMap::new(),methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0,total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0};
     let mut class_lines=Vec::new();let mut entry_lines=Vec::new();
     for file in &files{
         let size=match fs::metadata(file){Ok(v)=>v.len(),Err(_)=>{summary.classes_with_errors+=1;continue;}};
@@ -2019,6 +2019,7 @@ mod tests {
             method_index_truncated:false,api_families:families,
             methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,
             total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0,
+            total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0,
         };
         write_combined_protection_report(root.path(),&report,&graph).unwrap();
         let output=fs::read_to_string(root.path().join("protection_analysis_report.txt")).unwrap();
