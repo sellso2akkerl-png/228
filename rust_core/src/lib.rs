@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use aho_corasick::AhoCorasick;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, Write};
@@ -287,6 +287,28 @@ pub struct ClassGraphSummary{
     pub max_observed_stack_height:usize,
 }
 
+/// Resolves a symbolic method reference through the indexed superclass and
+/// interface hierarchy. This is a static declaration lookup, not virtual dispatch.
+fn method_declared_in_hierarchy(
+    owner: &str,
+    name: &str,
+    descriptor: &str,
+    hierarchy: &HashMap<String, Vec<String>>,
+    methods: &HashSet<String>,
+) -> bool {
+    let mut pending = hierarchy.get(owner).cloned().unwrap_or_default();
+    let mut visited = HashSet::new();
+    while let Some(parent) = pending.pop() {
+        if !visited.insert(parent.clone()) { continue; }
+        let key = format!("{parent}#{name}{descriptor}");
+        if methods.contains(&key) { return true; }
+        if let Some(next) = hierarchy.get(&parent) {
+            pending.extend(next.iter().cloned());
+        }
+    }
+    false
+}
+
 fn csv_quote(value:&str)->String{
     let mut out=String::from("\"");
     for ch in value.chars(){if ch=='"'{out.push('"');}out.push(ch);}
@@ -336,7 +358,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     if !root.is_dir(){return Err("Analysis directory does not exist".to_owned());}
     let mut files=Vec::new();collect_files_limited(&root,"class",&mut files,20_000)?;
-    let mut total=0u64;let mut methods_set=HashSet::new();let mut method_index_truncated=false;
+    let mut total=0u64;let mut methods_set=HashSet::new();let mut class_hierarchy=HashMap::<String,Vec<String>>::new();let mut method_index_truncated=false;
     let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,methods:0,invocation_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,method_index_truncated:false,api_families:BTreeMap::new(),methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0,total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0,total_exception_edges:0,methods_with_complete_stack_analysis:0,total_stack_underflows:0,max_observed_stack_height:0};
     let mut class_lines=Vec::new();let mut entry_lines=Vec::new();
     for file in &files{
@@ -346,6 +368,10 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
         let data=match fs::read(file){Ok(v)=>v,Err(_)=>{summary.classes_with_errors+=1;continue;}};
         let class=match inspect_class_structure(&data){Ok(v)=>v,Err(_)=>{summary.classes_with_errors+=1;continue;}};
         summary.classes_parsed+=1;summary.methods+=class.methods.len();
+        let mut parents=Vec::new();
+        if let Some(parent)=class.super_name.as_ref(){parents.push(parent.clone());}
+        parents.extend(class.interfaces.iter().cloned());
+        class_hierarchy.insert(class.class_name.clone(),parents);
         if class_lines.len()<10_000{class_lines.push(format!("{} extends {} implements {}",class.class_name,class.super_name.as_deref().unwrap_or("<none>"),class.interfaces.join(", ")));}
         let relative=file.strip_prefix(&root).unwrap_or(file).to_string_lossy();
         asm_csv.push_str(&format!("{},{},{},{},{},{},{},OK\n",
@@ -396,7 +422,12 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
                 summary.invocation_sites+=1;
                 if target.kind!="invokedynamic"{
                     let key=format!("{}#{}{}",target.owner,target.name,target.descriptor);
-                    if methods_set.contains(&key){summary.internal_method_links+=1;}else{summary.unresolved_method_links+=1;}
+                    if methods_set.contains(&key)
+                        || method_declared_in_hierarchy(&target.owner,&target.name,&target.descriptor,&class_hierarchy,&methods_set) {
+                        summary.internal_method_links+=1;
+                    } else {
+                        summary.unresolved_method_links+=1;
+                    }
                 }
                 let family=classify_invocation_family(&target.owner,&target.name);
                 *summary.api_families.entry(family.to_owned()).or_insert(0)+=1;
@@ -4796,6 +4827,37 @@ pub fn validate_protection_analysis_result(raw_json: &str) -> Result<(), String>
         return Err("Missing protection-analysis report file".to_owned());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod method_hierarchy_resolution_tests {
+    use super::method_declared_in_hierarchy;
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn resolves_superclass_and_interface_declarations() {
+        let hierarchy = HashMap::from([
+            ("app/Child".to_owned(), vec!["app/Base".to_owned(), "app/Contract".to_owned()]),
+            ("app/Base".to_owned(), vec!["java/lang/Object".to_owned()]),
+        ]);
+        let methods = HashSet::from([
+            "app/Base#inherited()V".to_owned(),
+            "app/Contract#execute()V".to_owned(),
+        ]);
+        assert!(method_declared_in_hierarchy("app/Child", "inherited", "()V", &hierarchy, &methods));
+        assert!(method_declared_in_hierarchy("app/Child", "execute", "()V", &hierarchy, &methods));
+        assert!(!method_declared_in_hierarchy("app/Child", "missing", "()V", &hierarchy, &methods));
+    }
+
+    #[test]
+    fn handles_cyclic_or_repeated_hierarchy_entries() {
+        let hierarchy = HashMap::from([
+            ("A".to_owned(), vec!["B".to_owned()]),
+            ("B".to_owned(), vec!["A".to_owned()]),
+        ]);
+        let methods = HashSet::new();
+        assert!(!method_declared_in_hierarchy("A", "run", "()V", &hierarchy, &methods));
+    }
 }
 
 #[cfg(test)]
