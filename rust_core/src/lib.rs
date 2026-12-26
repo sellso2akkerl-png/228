@@ -2365,6 +2365,8 @@ mod tests {
         assert!(output.contains("reflection_dynamic_calls: 2 классов"));
         assert!(output.contains("network: 4"));
         assert!(output.contains("JVM CONTROL-FLOW COVERAGE"));
+        assert!(output.contains("\nJVM STACK-HEIGHT CHECK"));
+        assert!(!output.contains("\\nJVM STACK-HEIGHT CHECK"));
         assert!(output.contains("Консервативных exception edges: 0"));
         assert!(output.contains("heuristic only"));
     }
