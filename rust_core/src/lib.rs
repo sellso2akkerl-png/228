@@ -282,6 +282,9 @@ pub struct ClassGraphSummary{
     pub invalid_branch_targets:usize,
     pub total_exception_handlers:usize,pub valid_exception_handlers:usize,pub invalid_exception_ranges:usize,
     pub total_exception_edges:usize,
+    pub methods_with_complete_stack_analysis:usize,
+    pub total_stack_underflows:usize,
+    pub max_observed_stack_height:usize,
 }
 
 fn csv_quote(value:&str)->String{
@@ -296,7 +299,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     if !root.is_dir(){return Err("Analysis directory does not exist".to_owned());}
     let mut files=Vec::new();collect_files_limited(&root,"class",&mut files,20_000)?;
     let mut total=0u64;let mut methods_set=HashSet::new();let mut method_index_truncated=false;
-    let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,methods:0,invocation_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,method_index_truncated:false,api_families:BTreeMap::new(),methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0,total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0,total_exception_edges:0};
+    let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,methods:0,invocation_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,method_index_truncated:false,api_families:BTreeMap::new(),methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0,total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0,total_exception_edges:0,methods_with_complete_stack_analysis:0,total_stack_underflows:0,max_observed_stack_height:0};
     let mut class_lines=Vec::new();let mut entry_lines=Vec::new();
     for file in &files{
         let size=match fs::metadata(file){Ok(v)=>v.len(),Err(_)=>{summary.classes_with_errors+=1;continue;}};
@@ -324,6 +327,9 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
                 summary.valid_exception_handlers=summary.valid_exception_handlers.saturating_add(cfg.valid_exception_handlers);
                 summary.invalid_exception_ranges=summary.invalid_exception_ranges.saturating_add(cfg.invalid_exception_ranges);
                 summary.total_exception_edges=summary.total_exception_edges.saturating_add(cfg.exception_edge_count);
+                summary.methods_with_complete_stack_analysis=summary.methods_with_complete_stack_analysis.saturating_add(usize::from(cfg.stack_analysis_complete));
+                summary.total_stack_underflows=summary.total_stack_underflows.saturating_add(cfg.stack_underflow_count);
+                summary.max_observed_stack_height=summary.max_observed_stack_height.max(cfg.max_stack_height);
             }
             if methods_set.len()<200_000 {
                 methods_set.insert(format!("{}#{}{}",class.class_name,method.name,method.descriptor));
@@ -1580,13 +1586,13 @@ fn analyze_linear_jvm_stack_height(code: &[u8]) -> (usize, usize, bool) {
         let op = code[pc];
         let (len, pop, push) = match op {
             0x00 => (1, 0, 0),                         // nop
-            0x01..=0x08 | 0x0b..=0x0d => (1, 0, 1),  // null/int/float constants
-            0x10 | 0x12 => (2, 0, 1),                  // bipush/ldc (category-1 only)
+            0x01..=0x04 | 0x0b..=0x0d => (1, 0, 1), // null/int/float constants
+            0x10 => (2, 0, 1),                         // bipush
             0x11 => (3, 0, 1),                         // sipush
             0x57 => (1, 1, 0),                         // pop
             0x59 => (1, 1, 2),                         // dup (category-1 approximation)
             0x5f => (1, 2, 2),                         // swap
-            0x60..=0x73 => (1, 2, 1),                 // arithmetic binary ops
+            0x60 | 0x62 | 0x64 | 0x66 | 0x68 | 0x6a | 0x6c | 0x6e | 0x70 | 0x72 => (1, 2, 1), // int/float arithmetic
             0x74..=0x77 => (1, 1, 1),                 // negation
             0x84 => (3, 0, 0),                         // iinc
             0xb1 => (1, 0, 0),                         // return
@@ -2094,6 +2100,7 @@ mod tests {
             methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,
             total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0,
             total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0,total_exception_edges:0,
+            methods_with_complete_stack_analysis:0,total_stack_underflows:0,max_observed_stack_height:0,
         };
         write_combined_protection_report(root.path(),&report,&graph).unwrap();
         let output=fs::read_to_string(root.path().join("protection_analysis_report.txt")).unwrap();
@@ -3813,6 +3820,10 @@ pub fn write_combined_protection_report(root:&Path,report:&ProtectionScanReport,
         graph.total_branches, graph.total_conditional_branches, graph.total_switches,
         graph.invalid_branch_targets, graph.total_exception_handlers, graph.valid_exception_handlers,
         graph.invalid_exception_ranges, graph.total_exception_edges
+    ));
+    summary.push_str(&format!(
+        "\\nJVM STACK-HEIGHT CHECK (ограниченная линейная проверка)\\nМетодов с полностью обработанным линейным стеком: {}\\nОбнаружено underflow: {}\\nМаксимальная наблюдавшаяся высота: {}\\n",
+        graph.methods_with_complete_stack_analysis, graph.total_stack_underflows, graph.max_observed_stack_height
     ));
     summary.push_str("\nAPI-СЕМЕЙСТВА (прямые инструкции вызова)\n");
     for (family,count) in &graph.api_families{summary.push_str(&format!("{family}: {count}\n"));}
