@@ -1332,6 +1332,9 @@ pub struct JvmControlFlowSummary {
     pub conditional_branch_count: usize,
     pub switch_count: usize,
     pub invalid_branch_targets: usize,
+    pub exception_handler_count: usize,
+    pub valid_exception_handlers: usize,
+    pub invalid_exception_ranges: usize,
     pub complete: bool,
 }
 
@@ -1522,7 +1525,8 @@ pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
     }
     if pc!=code.len(){complete=false;}
     JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,
-        conditional_branch_count,switch_count,invalid_branch_targets,complete}
+        conditional_branch_count,switch_count,invalid_branch_targets,exception_handler_count:0,
+        valid_exception_handlers:0,invalid_exception_ranges:0,complete}
 }
 
 fn scan_code_invocations(code:&[u8],pool:&[CpItem])->Vec<ClassMethodReference>{
@@ -1702,6 +1706,29 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
                     let code = &bytes[code_start..code_end];
                     invocations = scan_code_invocations(code, &pool);
                     control_flow = Some(analyze_jvm_control_flow(code));
+                    // Code attribute exception_table follows the bytecode array.
+                    if code_end.saturating_add(2)<=end {
+                        let count=u16::from_be_bytes([bytes[code_end],bytes[code_end+1]]) as usize;
+                        let table_start=code_end+2;
+                        if let Some(table_bytes)=count.checked_mul(8) {
+                            if table_start.checked_add(table_bytes).is_some_and(|v|v<=end) {
+                                if let Some(cfg)=control_flow.as_mut() {
+                                    cfg.exception_handler_count=count;
+                                    for entry in 0..count {
+                                        let at=table_start+entry*8;
+                                        let start=u16::from_be_bytes([bytes[at],bytes[at+1]]) as usize;
+                                        let finish=u16::from_be_bytes([bytes[at+2],bytes[at+3]]) as usize;
+                                        let handler=u16::from_be_bytes([bytes[at+4],bytes[at+5]]) as usize;
+                                        if start<finish && finish<=code.len() && handler<code.len() {
+                                            cfg.valid_exception_handlers+=1;
+                                        } else {
+                                            cfg.invalid_exception_ranges+=1;
+                                        }
+                                    }
+                                }
+                            } else if let Some(cfg)=control_flow.as_mut() { cfg.complete=false; }
+                        } else if let Some(cfg)=control_flow.as_mut() { cfg.complete=false; }
+                    } else if let Some(cfg)=control_flow.as_mut() { cfg.complete=false; }
                 }
             }
             if attribute_name == "Signature" && attribute_length == 2 {
@@ -2025,6 +2052,8 @@ mod tests {
         // Leaders include the unreachable instruction following the second return.
         assert_eq!(cfg.basic_block_count, 5);
         assert_eq!(cfg.invalid_branch_targets, 0);
+        assert_eq!(cfg.exception_handler_count, 0);
+        assert_eq!(cfg.valid_exception_handlers, 0);
     }
 
     #[test]
