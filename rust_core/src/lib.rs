@@ -391,7 +391,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     }
     let mut entry_report=format!("ENTRY-POINT CANDIDATES (NAME HEURISTICS)\nCandidates: {}\nNot proof of reachability or execution.\n\n",summary.entry_point_candidates);
     for line in &entry_lines{entry_report.push_str(line);entry_report.push('\n');}
-    let coverage=format!("RUST BYTECODE COVERAGE\nCLASS files found: {}\nParsed: {}\nParse/size/read errors: {}\nMethods: {}\nMethods with Code: {}\nMethods with incomplete CFG: {}\nStructural basic blocks: {}\nBranches: {}\nConditional branches: {}\nSwitch instructions: {}\nInvalid branch targets: {}\nException table entries: {}\nValid exception handlers: {}\nInvalid exception ranges: {}\nConservative exception edges: {}\nInvocation sites: {}\n\nLimits: 20,000 CLASS files, 8 MiB each, 512 MiB aggregate input.\nCFG is a bounded structural pass over instruction lengths and branch offsets; it is not verifier-grade and does not establish semantic reachability. Exception ranges are validated against decoded instruction boundaries; protected blocks receive conservative handler edges. This is structural, not verifier-grade, and does not model which individual instructions can throw. Invalid targets and incomplete decoding are counted. Stack-height analysis covers a bounded stack-slot subset, conditional and unconditional branches, tableswitch/lookupswitch targets, equal-height merges, local/array operations, exception-handler entry heights, and direct invocation effects when constant-pool method descriptors resolve. It does not perform JVM type verification; category-2 arithmetic/stack operations, jsr/ret, unresolved calls and verifier-grade frame semantics remain unsupported. Direct invocation links remain symbolic; reflection, bootstrap handles, indirect dispatch and runtime-generated calls are not fully resolved.\n",
+    let coverage=format!("RUST BYTECODE COVERAGE\nCLASS files found: {}\nParsed: {}\nParse/size/read errors: {}\nMethods: {}\nMethods with Code: {}\nMethods with incomplete CFG: {}\nStructural basic blocks: {}\nBranches: {}\nConditional branches: {}\nSwitch instructions: {}\nInvalid branch targets: {}\nException table entries: {}\nValid exception handlers: {}\nInvalid exception ranges: {}\nConservative exception edges: {}\nInvocation sites: {}\n\nLimits: 20,000 CLASS files, 8 MiB each, 512 MiB aggregate input.\nCFG is a bounded structural pass over instruction lengths and branch offsets; it is not verifier-grade and does not establish semantic reachability. Exception ranges are validated against decoded instruction boundaries; protected blocks receive conservative handler edges. This is structural, not verifier-grade, and does not model which individual instructions can throw. Invalid targets and incomplete decoding are counted. Stack-height analysis covers a bounded stack-slot subset, conditional and unconditional branches, tableswitch/lookupswitch targets, equal-height merges, local/array operations, exception-handler entry heights, direct invocation effects, and field access effects when constant-pool descriptors resolve. It does not perform JVM type verification; category-2 arithmetic/stack operations, jsr/ret, unresolved calls/fields and verifier-grade frame semantics remain unsupported. Direct invocation links remain symbolic; reflection, bootstrap handles, indirect dispatch and runtime-generated calls are not fully resolved.\n",
         files.len(),summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.methods_with_code,summary.methods_with_incomplete_cfg,summary.total_basic_blocks,summary.total_branches,summary.total_conditional_branches,summary.total_switches,summary.invalid_branch_targets,summary.total_exception_handlers,summary.valid_exception_handlers,summary.invalid_exception_ranges,summary.total_exception_edges,summary.invocation_sites);
     fs::write(root.join("asm_analysis.csv"),asm_csv).map_err(|e|e.to_string())?;
     fs::write(root.join("protection_method_map.txt"),method_report).map_err(|e|e.to_string())?;
@@ -1481,6 +1481,58 @@ fn method_descriptor_stack_effect(descriptor: &str, has_receiver: bool) -> Optio
     Some((pop, push))
 }
 
+fn field_descriptor_slots(descriptor: &str) -> Option<usize> {
+    let bytes = descriptor.as_bytes();
+    let mut at = 0usize;
+    let slots = match *bytes.get(at)? {
+        b'B' | b'C' | b'F' | b'I' | b'S' | b'Z' => { at += 1; 1 }
+        b'J' | b'D' => { at += 1; 2 }
+        b'L' => {
+            at += 1;
+            let start = at;
+            while *bytes.get(at)? != b';' { at += 1; }
+            if at == start { return None; }
+            at += 1;
+            1
+        }
+        b'[' => {
+            while bytes.get(at) == Some(&b'[') { at += 1; }
+            match *bytes.get(at)? {
+                b'B' | b'C' | b'F' | b'I' | b'S' | b'Z' => at += 1,
+                b'L' => {
+                    at += 1;
+                    let start = at;
+                    while *bytes.get(at)? != b';' { at += 1; }
+                    if at == start { return None; }
+                    at += 1;
+                }
+                _ => return None,
+            }
+            1
+        }
+        _ => return None,
+    };
+    if at == bytes.len() { Some(slots) } else { None }
+}
+
+fn field_instruction_stack_effect(op: u8, code: &[u8], pc: usize, pool: &[CpItem]) -> Option<(usize, usize, usize)> {
+    if !(0xb2..=0xb5).contains(&op) { return None; }
+    let operands = code.get(pc..pc.checked_add(3)?)?;
+    let index = u16::from_be_bytes([operands[1], operands[2]]);
+    let CpItem::Ref(9, _, nat_index) = pool.get(index as usize)? else { return None; };
+    let CpItem::NameAndType(_, descriptor_index) = pool.get(*nat_index as usize)? else { return None; };
+    let descriptor = cp_utf8(pool, *descriptor_index).ok()?;
+    let slots = field_descriptor_slots(&descriptor)?;
+    let (pop, push) = match op {
+        0xb2 => (0, slots),
+        0xb3 => (slots, 0),
+        0xb4 => (1, slots),
+        0xb5 => (slots.checked_add(1)?, 0),
+        _ => return None,
+    };
+    Some((3, pop, push))
+}
+
 fn invocation_instruction_stack_effect(
     op: u8, code: &[u8], pc: usize, pool: &[CpItem]
 ) -> Option<(usize, usize, usize)> {
@@ -1734,12 +1786,17 @@ fn analyze_linear_jvm_stack_height(code: &[u8], exception_ranges: &[(usize, usiz
             0xc8 => Insn { len:5,pop:0,push:0,branch:2 },
             0xb1 => Insn { len:1,pop:0,push:0,branch:3 },
             0xac | 0xae | 0xb0 => Insn { len:1,pop:1,push:0,branch:3 },
+            0xb2..=0xb5 => {
+                let Some(pool) = pool else { return (0,0,false); };
+                let Some((len,pop,push)) = field_instruction_stack_effect(op,code,pc,pool) else { return (0,0,false); };
+                Insn { len, pop, push, branch:0 }
+            }
             0xb6..=0xb9 | 0xba => {
                 let Some(pool) = pool else { return (0,0,false); };
                 let Some((len,pop,push)) = invocation_instruction_stack_effect(op,code,pc,pool) else { return (0,0,false); };
                 Insn { len, pop, push, branch:0 }
             }
-            0xad | 0xaf | 0xa8 | 0xa9 | 0xb2..=0xb5 | 0xbb..=0xc5 | 0xc9 => return (0,0,false),
+            0xad | 0xaf | 0xa8 | 0xa9 | 0xbb..=0xc5 | 0xc9 => return (0,0,false),
             0x16 | 0x18 | 0x1e..=0x21 | 0x26..=0x29 | 0x2f | 0x31 | 0x37 | 0x39 | 0x3f..=0x42 | 0x47..=0x4a | 0x50 | 0x52 => return (0,0,false),
             _ => return (0,0,false),
         };
@@ -2467,6 +2524,37 @@ mod tests {
         assert_eq!(method_descriptor_stack_effect("(V)I", false), None);
         assert_eq!(method_descriptor_stack_effect("([V)V", false), None);
         assert_eq!(method_descriptor_stack_effect("(I)Vx", false), None);
+
+        assert_eq!(field_descriptor_slots("J"), Some(2));
+        assert_eq!(field_descriptor_slots("[[Ljava/lang/String;"), Some(1));
+        assert_eq!(field_descriptor_slots("V"), None);
+        assert_eq!(field_descriptor_slots("[V"), None);
+        assert_eq!(field_descriptor_slots("L;"), None);
+
+        let field_pool=vec![
+            CpItem::Empty,
+            CpItem::Ref(9,2,3),
+            CpItem::Class(4),
+            CpItem::NameAndType(5,6),
+            CpItem::Utf8("sample/Target".to_owned()),
+            CpItem::Utf8("counter".to_owned()),
+            CpItem::Utf8("I".to_owned())
+        ];
+        // getstatic #1; pop; return
+        let getstatic=analyze_jvm_control_flow_with_pool(&[0xb2,0x00,0x01,0x57,0xb1],&[],Some(&field_pool));
+        assert!(getstatic.stack_analysis_complete);
+        assert_eq!(getstatic.max_stack_height,1);
+        // aconst_null; getfield #1; ireturn
+        let getfield=analyze_jvm_control_flow_with_pool(&[0x01,0xb4,0x00,0x01,0xac],&[],Some(&field_pool));
+        assert!(getfield.stack_analysis_complete);
+        assert_eq!(getfield.max_stack_height,1);
+        // aconst_null; iconst_1; putfield #1; return
+        let putfield=analyze_jvm_control_flow_with_pool(&[0x01,0x04,0xb5,0x00,0x01,0xb1],&[],Some(&field_pool));
+        assert!(putfield.stack_analysis_complete);
+        assert_eq!(putfield.max_stack_height,2);
+        // iconst_1; putstatic #1; return
+        let putstatic=analyze_jvm_control_flow_with_pool(&[0x04,0xb3,0x00,0x01,0xb1],&[],Some(&field_pool));
+        assert!(putstatic.stack_analysis_complete);
 
         let pool=vec![
             CpItem::Empty,
