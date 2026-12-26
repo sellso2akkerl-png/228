@@ -1567,7 +1567,7 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
         exception_edge_count += leaders.range(start..end).count();
     }
     let (max_stack_height, stack_underflow_count, stack_analysis_complete) =
-        analyze_linear_jvm_stack_height(code);
+        analyze_linear_jvm_stack_height(code, exception_ranges);
     JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,
         conditional_branch_count,switch_count,invalid_branch_targets,
         exception_handler_count:exception_ranges.len(),valid_exception_handlers,
@@ -1577,7 +1577,7 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
 
 /// Conservative first-pass stack-height check. It deliberately stops at control-flow,
 /// calls, category-2 values and unsupported instructions; it is not a JVM verifier.
-fn analyze_linear_jvm_stack_height(code: &[u8]) -> (usize, usize, bool) {
+fn analyze_linear_jvm_stack_height(code: &[u8], exception_ranges: &[(usize, usize, usize)]) -> (usize, usize, bool) {
     // Bounded work-list analysis for a category-1 subset. Unlike the earlier
     // linear pass, conditional branches now propagate heights to both successors
     // and require equal heights at merge points.
@@ -1627,6 +1627,20 @@ fn analyze_linear_jvm_stack_height(code: &[u8]) -> (usize, usize, bool) {
     let mut maximum=0usize;
     let mut underflows=0usize;
     let mut complete=true;
+    // JVM exception handlers begin with exactly one category-1 exception
+    // reference on the operand stack. Seed valid handler entries accordingly.
+    for &(_, _, handler) in exception_ranges {
+        if !instructions.contains_key(&handler) {
+            complete=false;
+            continue;
+        }
+        maximum=maximum.max(1);
+        match heights.get(&handler) {
+            Some(existing) if *existing!=1 => complete=false,
+            Some(_) => {},
+            None => { heights.insert(handler,1); pending.push(handler); }
+        }
+    }
     let mut steps=0usize;
     while let Some(at)=pending.pop() {
         steps+=1;
@@ -2240,7 +2254,7 @@ mod tests {
     #[test]
     fn adds_exception_handler_blocks_and_edges_only_at_instruction_boundaries() {
         // nop; nop; return; handler: return
-        let code=[0x00,0x00,0xb1,0xb1];
+        let code=[0x00,0x00,0xb1,0x4b,0xb1];
         let cfg=analyze_jvm_control_flow_with_exceptions(&code,&[(0,2,3)]);
         assert!(cfg.complete);
         assert_eq!(cfg.exception_handler_count,1);
@@ -2248,6 +2262,9 @@ mod tests {
         assert_eq!(cfg.invalid_exception_ranges,0);
         assert_eq!(cfg.exception_edge_count,1);
         assert_eq!(cfg.basic_block_count,3);
+        assert!(cfg.stack_analysis_complete);
+        assert_eq!(cfg.max_stack_height,1);
+        assert_eq!(cfg.stack_underflow_count,0);
 
         let invalid=analyze_jvm_control_flow_with_exceptions(&[0x10,0x01,0x00,0xb1],&[(1,3,3)]);
         assert_eq!(invalid.valid_exception_handlers,0);
