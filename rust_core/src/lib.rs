@@ -1706,6 +1706,13 @@ mod tests {
                 "IL_0004: brtrue.s 00", "IL_0006: ret"
             ]
         );
+        // Two-byte prefixes consume their metadata token before decoding the next instruction.
+        image[0x90] = (7 << 2) | 0x2;
+        image[0x91..0x98].copy_from_slice(&[0xFE, 0x16, 0x01, 0x00, 0x00, 0x01, 0x2A]);
+        assert_eq!(
+            decode_dotnet_il_prefix(&image, &[section.clone()], 0x2070, &[], &[]).unwrap(),
+            vec!["IL_0000: constrained. 01000001", "IL_0006: ret"]
+        );
         image[0x30..0x32].copy_from_slice(&(3u16 << 12 | 0x3).to_le_bytes());
         image[0x34..0x38].copy_from_slice(&7u32.to_le_bytes());
         assert_eq!(read_dotnet_method_body_size(&image, &[section.clone()], 0x2010), Some(7));
