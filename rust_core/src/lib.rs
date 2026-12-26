@@ -1342,6 +1342,9 @@ pub struct JvmControlFlowSummary {
     pub valid_exception_handlers: usize,
     pub invalid_exception_ranges: usize,
     pub exception_edge_count: usize,
+    pub max_stack_height: usize,
+    pub stack_underflow_count: usize,
+    pub stack_analysis_complete: bool,
     pub complete: bool,
 }
 
@@ -1557,10 +1560,49 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
         leaders.insert(handler);
         exception_edge_count += leaders.range(start..end).count();
     }
+    let (max_stack_height, stack_underflow_count, stack_analysis_complete) =
+        analyze_linear_jvm_stack_height(code);
     JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,
         conditional_branch_count,switch_count,invalid_branch_targets,
         exception_handler_count:exception_ranges.len(),valid_exception_handlers,
-        invalid_exception_ranges,exception_edge_count,complete}
+        invalid_exception_ranges,exception_edge_count,max_stack_height,stack_underflow_count,
+        stack_analysis_complete,complete}
+}
+
+/// Conservative first-pass stack-height check. It deliberately stops at control-flow,
+/// calls, category-2 values and unsupported instructions; it is not a JVM verifier.
+fn analyze_linear_jvm_stack_height(code: &[u8]) -> (usize, usize, bool) {
+    let mut pc = 0usize;
+    let mut height = 0usize;
+    let mut maximum = 0usize;
+    let mut underflows = 0usize;
+    while pc < code.len() {
+        let op = code[pc];
+        let (len, pop, push) = match op {
+            0x00 => (1, 0, 0),                         // nop
+            0x01..=0x08 | 0x0b..=0x0d => (1, 0, 1),  // null/int/float constants
+            0x10 | 0x12 => (2, 0, 1),                  // bipush/ldc (category-1 only)
+            0x11 => (3, 0, 1),                         // sipush
+            0x57 => (1, 1, 0),                         // pop
+            0x59 => (1, 1, 2),                         // dup (category-1 approximation)
+            0x5f => (1, 2, 2),                         // swap
+            0x60..=0x73 => (1, 2, 1),                 // arithmetic binary ops
+            0x74..=0x77 => (1, 1, 1),                 // negation
+            0x84 => (3, 0, 0),                         // iinc
+            0xb1 => (1, 0, 0),                         // return
+            0xac | 0xae | 0xb0 => (1, 1, 0),          // category-1 returns
+            0xad | 0xaf | 0xb2..=0xc9 => return (maximum, underflows, false),
+            0x15..=0x19 => return (maximum, underflows, false), // local loads need max_locals context
+            _ => return (maximum, underflows, false),
+        };
+        if pc.saturating_add(len) > code.len() { return (maximum, underflows, false); }
+        if height < pop { underflows += 1; height = 0; }
+        else { height -= pop; }
+        height = height.saturating_add(push);
+        maximum = maximum.max(height);
+        pc += len;
+    }
+    (maximum, underflows, true)
 }
 
 fn scan_code_invocations(code:&[u8],pool:&[CpItem])->Vec<ClassMethodReference>{
@@ -2095,6 +2137,21 @@ mod tests {
         assert_eq!(cfg.invalid_branch_targets, 0);
         assert_eq!(cfg.exception_handler_count, 0);
         assert_eq!(cfg.valid_exception_handlers, 0);
+    }
+
+    #[test]
+    fn checks_linear_jvm_stack_height_and_underflow() {
+        let valid = analyze_jvm_control_flow(&[0x04, 0x05, 0x60, 0x57, 0xb1]);
+        assert!(valid.stack_analysis_complete);
+        assert_eq!(valid.max_stack_height, 2);
+        assert_eq!(valid.stack_underflow_count, 0);
+
+        let invalid = analyze_jvm_control_flow(&[0x57, 0xb1]);
+        assert!(invalid.stack_analysis_complete);
+        assert_eq!(invalid.stack_underflow_count, 1);
+
+        let branched = analyze_jvm_control_flow(&[0x03, 0x99, 0x00, 0x04, 0xb1]);
+        assert!(!branched.stack_analysis_complete);
     }
 
     #[test]
