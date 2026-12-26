@@ -2298,8 +2298,8 @@ mod tests {
         // Both tableswitch outcomes reach the same return with an empty stack.
         let tableswitch = analyze_jvm_control_flow(&[
             0x03, 0xaa, 0, 0, 0,
-            0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 20, 0xb1,
+            0, 0, 0, 19, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 19, 0xb1,
         ]);
         assert!(tableswitch.stack_analysis_complete);
         assert_eq!(tableswitch.max_stack_height, 1);
@@ -2307,7 +2307,7 @@ mod tests {
         // lookupswitch default and key target both reach the same return.
         let lookupswitch = analyze_jvm_control_flow(&[
             0x03, 0xab, 0, 0, 0,
-            0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 20, 0xb1,
+            0, 0, 0, 19, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 19, 0xb1,
         ]);
         assert!(lookupswitch.stack_analysis_complete);
         assert_eq!(lookupswitch.max_stack_height, 1);
