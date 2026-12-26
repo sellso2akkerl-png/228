@@ -1441,6 +1441,46 @@ fn resolve_invocation(pool:&[CpItem],index:u16)->Option<ClassMethodReference>{
     }
 }
 
+fn method_descriptor_stack_effect(descriptor: &str, has_receiver: bool) -> Option<(usize, usize)> {
+    fn field_slots(bytes: &[u8], at: &mut usize) -> Option<usize> {
+        let first = *bytes.get(*at)?;
+        *at += 1;
+        match first {
+            b'B' | b'C' | b'F' | b'I' | b'S' | b'Z' => Some(1),
+            b'J' | b'D' => Some(2),
+            b'L' => {
+                let start = *at;
+                while *bytes.get(*at)? != b';' { *at += 1; }
+                if *at == start { return None; }
+                *at += 1;
+                Some(1)
+            }
+            b'[' => {
+                while bytes.get(*at) == Some(&b'[') { *at += 1; }
+                let slots = field_slots(bytes, at)?;
+                if slots == 0 { None } else { Some(1) }
+            }
+            _ => None,
+        }
+    }
+    let bytes = descriptor.as_bytes();
+    if bytes.first() != Some(&b'(') { return None; }
+    let mut at = 1usize;
+    let mut pop = usize::from(has_receiver);
+    while bytes.get(at) != Some(&b')') {
+        pop = pop.checked_add(field_slots(bytes, &mut at)?)?;
+    }
+    at += 1;
+    let push = if bytes.get(at) == Some(&b'V') {
+        at += 1;
+        0
+    } else {
+        field_slots(bytes, &mut at)?
+    };
+    if at != bytes.len() { return None; }
+    Some((pop, push))
+}
+
 /// Bounded structural CFG pass: identifies instruction boundaries and basic-block leaders.
 /// It models structural exception-handler edges but does not evaluate stack types or semantic reachability.
 pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
@@ -1448,6 +1488,10 @@ pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
 }
 
 fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(usize, usize, usize)]) -> JvmControlFlowSummary {
+    analyze_jvm_control_flow_with_pool(code, exception_ranges, None)
+}
+
+fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, usize, usize)], pool: Option<&[CpItem]>) -> JvmControlFlowSummary {
     use std::collections::BTreeSet;
     let mut leaders = BTreeSet::new();
     let mut instruction_boundaries = BTreeSet::new();
@@ -1571,7 +1615,7 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
         exception_edge_count += leaders.range(start..end).count();
     }
     let (max_stack_height, stack_underflow_count, stack_analysis_complete) =
-        analyze_linear_jvm_stack_height(code, exception_ranges);
+        analyze_linear_jvm_stack_height(code, exception_ranges, pool);
     JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,
         conditional_branch_count,switch_count,invalid_branch_targets,
         exception_handler_count:exception_ranges.len(),valid_exception_handlers,
@@ -1581,7 +1625,7 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
 
 /// Conservative first-pass stack-height check. It deliberately stops at control-flow,
 /// calls, category-2 values and unsupported instructions; it is not a JVM verifier.
-fn analyze_linear_jvm_stack_height(code: &[u8], exception_ranges: &[(usize, usize, usize)]) -> (usize, usize, bool) {
+fn analyze_linear_jvm_stack_height(code: &[u8], exception_ranges: &[(usize, usize, usize)], pool: Option<&[CpItem]>) -> (usize, usize, bool) {
     // Bounded work-list analysis for a category-1 subset. Unlike the earlier
     // linear pass, conditional branches now propagate heights to both successors
     // and require equal heights at merge points.
@@ -1665,7 +1709,15 @@ fn analyze_linear_jvm_stack_height(code: &[u8], exception_ranges: &[(usize, usiz
             0xc8 => Insn { len:5,pop:0,push:0,branch:2 },
             0xb1 => Insn { len:1,pop:0,push:0,branch:3 },
             0xac | 0xae | 0xb0 => Insn { len:1,pop:1,push:0,branch:3 },
-            0xad | 0xaf | 0xa8 | 0xa9 | 0xb2..=0xc5 | 0xc9 => return (0,0,false),
+            0xb6..=0xb9 | 0xba => {
+                let Some(pool) = pool else { return (0,0,false); };
+                let cp_index = u16::from_be_bytes([*code.get(pc+1).unwrap_or(&0), *code.get(pc+2).unwrap_or(&0)]);
+                let Some(reference) = resolve_invocation(pool, cp_index) else { return (0,0,false); };
+                let has_receiver = matches!(op, 0xb6 | 0xb7 | 0xb9);
+                let Some((pop,push)) = method_descriptor_stack_effect(&reference.descriptor, has_receiver) else { return (0,0,false); };
+                Insn { len: if op == 0xba {5} else if op == 0xb9 {5} else {3}, pop, push, branch:0 }
+            }
+            0xad | 0xaf | 0xa8 | 0xa9 | 0xb2..=0xb5 | 0xbb..=0xc5 | 0xc9 => return (0,0,false),
             0x16 | 0x18 | 0x1e..=0x21 | 0x26..=0x29 | 0x2f | 0x31 | 0x37 | 0x39 | 0x3f..=0x42 | 0x47..=0x4a | 0x50 | 0x52 => return (0,0,false),
             _ => return (0,0,false),
         };
@@ -1936,7 +1988,7 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
                             } else { exception_table_complete=false; }
                         } else { exception_table_complete=false; }
                     } else { exception_table_complete=false; }
-                    let mut cfg=analyze_jvm_control_flow_with_exceptions(code,&exception_ranges);
+                    let mut cfg=analyze_jvm_control_flow_with_pool(code,&exception_ranges,Some(&pool));
                     cfg.exception_handler_count=exception_ranges.len()+invalid_catch_entries;
                     cfg.invalid_exception_ranges+=invalid_catch_entries;
                     cfg.complete &= exception_table_complete;
