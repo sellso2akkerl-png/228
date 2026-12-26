@@ -467,7 +467,8 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
 /// ambiguous simple names, but does not claim that a class is obfuscated.
 fn is_obfuscated_class_name(internal_name: &str) -> bool {
     let simple = internal_name.rsplit('/').next().unwrap_or(internal_name);
-    let simple = simple.rsplit('$'    let chars: Vec<char> = simple.chars().collect();
+    let simple = simple.rsplit('$').next().unwrap_or(simple);
+    let chars: Vec<char> = simple.chars().collect();
     if chars.is_empty() { return false; }
     chars.len() <= 2
         || (chars.len() <= 4 && chars.iter().all(|ch| "IlO0_123456789".contains(*ch)))
@@ -5311,12 +5312,6 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeSummarizeDirectoryExpo
         Ok(value) => value.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
-}
-).next().unwrap_or(simple);
-    let chars: Vec<char> = simple.chars().collect();
-    if chars.is_empty() { return false; }
-    chars.len() <= 2
-        || (chars.len() <= 4 && chars.iter().all(|ch| "IlO0_123456789".contains(*ch)))
 }
 
 /// Static protection indicators over extracted CLASS files. Method-level invocation
