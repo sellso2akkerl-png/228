@@ -1723,7 +1723,9 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
                                         let start=u16::from_be_bytes([bytes[at],bytes[at+1]]) as usize;
                                         let finish=u16::from_be_bytes([bytes[at+2],bytes[at+3]]) as usize;
                                         let handler=u16::from_be_bytes([bytes[at+4],bytes[at+5]]) as usize;
-                                        if start<finish && finish<=code.len() && handler<code.len() {
+                                        let catch_type=u16::from_be_bytes([bytes[at+6],bytes[at+7]]);
+                                        let valid_catch=catch_type==0 || matches!(pool.get(catch_type as usize),Some(CpItem::Class(_)));
+                                        if start<finish && finish<=code.len() && handler<code.len() && valid_catch {
                                             cfg.valid_exception_handlers+=1;
                                         } else {
                                             cfg.invalid_exception_ranges+=1;
