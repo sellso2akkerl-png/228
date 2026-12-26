@@ -293,6 +293,35 @@ fn csv_quote(value:&str)->String{
     out.push('"');out
 }
 
+/// Classifies direct JVM invocation references into broad API families.
+/// Exact owner checks are used for native loading to avoid treating every method
+/// named "load" as a native-library operation.
+fn classify_invocation_family(owner: &str, name: &str) -> &'static str {
+    let owner = owner.to_ascii_lowercase();
+    let name = name.to_ascii_lowercase();
+    if owner.contains("reflect") || owner.contains("methodhandles") || name.contains("forname") {
+        "reflection/dynamic"
+    } else if owner.contains("classloader") || owner.contains("dexclassloader")
+        || name.contains("defineclass") || name == "loadclass" {
+        "dynamic loading"
+    } else if owner.contains("android/os/debug") || name == "isdebuggerconnected"
+        || owner.contains("managementfactory") {
+        "debugger/runtime"
+    } else if owner.contains("messagedigest") || name.contains("signature") || name.contains("checksum") {
+        "integrity/digest"
+    } else if owner.contains("javax/crypto") || (name == "getinstance" && owner.contains("key")) {
+        "cryptography"
+    } else if (owner == "java/lang/system" && (name == "load" || name == "loadlibrary"))
+        || (owner == "java/lang/runtime" && (name == "load" || name == "loadlibrary")) {
+        "native loading"
+    } else if owner.contains("java/net") || owner.contains("okhttp")
+        || owner.contains("retrofit") || owner.contains("socket") {
+        "network"
+    } else {
+        "other"
+    }
+}
+
 pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,String>{
     let mut asm_csv=String::from("file,class_name,major_version,super_name,interfaces,fields,methods,status\n");
     let root=root.canonicalize().map_err(|e|e.to_string())?;
@@ -360,15 +389,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
                     let key=format!("{}#{}{}",target.owner,target.name,target.descriptor);
                     if methods_set.contains(&key){summary.internal_method_links+=1;}else{summary.unresolved_method_links+=1;}
                 }
-                let owner=target.owner.to_ascii_lowercase();let name=target.name.to_ascii_lowercase();
-                let family=if owner.contains("reflect")||owner.contains("methodhandles")||name.contains("forname"){"reflection/dynamic"}
-                    else if owner.contains("classloader")||owner.contains("dexclassloader")||name.contains("defineclass")||name=="loadclass"{"dynamic loading"}
-                    else if owner.contains("android/os/debug")||name.contains("isdebuggerconnected")||owner.contains("managementfactory"){"debugger/runtime"}
-                    else if owner.contains("messagedigest")||name.contains("signature")||name.contains("checksum"){"integrity/digest"}
-                    else if owner.contains("javax/crypto")||name.contains("getinstance")&&owner.contains("key"){"cryptography"}
-                    else if name=="load"||name=="loadlibrary"&&owner.contains("system")||owner.contains("runtime")&&name=="load"{"native loading"}
-                    else if owner.contains("java/net")||owner.contains("okhttp")||owner.contains("retrofit")||owner.contains("socket"){"network"}
-                    else{"other"};
+                let family=classify_invocation_family(&target.owner,&target.name);
                 *summary.api_families.entry(family.to_owned()).or_insert(0)+=1;
                 if family!="other"{
                     let bucket=api_lines.entry(family.to_owned()).or_default();
@@ -4761,6 +4782,27 @@ pub fn validate_protection_analysis_result(raw_json: &str) -> Result<(), String>
         return Err("Missing protection-analysis report file".to_owned());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod invocation_family_classification_tests {
+    use super::classify_invocation_family;
+
+    #[test]
+    fn recognizes_native_loading_only_on_runtime_owners() {
+        assert_eq!(classify_invocation_family("java/lang/System", "loadLibrary"), "native loading");
+        assert_eq!(classify_invocation_family("java/lang/Runtime", "load"), "native loading");
+        assert_eq!(classify_invocation_family("com/example/PluginLoader", "load"), "other");
+        assert_eq!(classify_invocation_family("com/example/Assets", "load"), "other");
+    }
+
+    #[test]
+    fn keeps_other_protection_api_families_classified() {
+        assert_eq!(classify_invocation_family("java/lang/ClassLoader", "loadClass"), "dynamic loading");
+        assert_eq!(classify_invocation_family("java/lang/reflect/Method", "invoke"), "reflection/dynamic");
+        assert_eq!(classify_invocation_family("javax/crypto/Cipher", "getInstance"), "cryptography");
+        assert_eq!(classify_invocation_family("java/net/Socket", "connect"), "network");
+    }
 }
 
 #[cfg(test)]
