@@ -1984,6 +1984,8 @@ mod tests {
             classes_parsed:3,classes_with_errors:1,methods:12,invocation_sites:8,
             internal_method_links:3,unresolved_method_links:5,entry_point_candidates:1,
             method_index_truncated:false,api_families:families,
+            methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,
+            total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0,
         };
         write_combined_protection_report(root.path(),&report,&graph).unwrap();
         let output=fs::read_to_string(root.path().join("protection_analysis_report.txt")).unwrap();
