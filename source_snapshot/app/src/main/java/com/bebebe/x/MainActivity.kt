@@ -710,6 +710,36 @@ class MainActivity : Activity() {
                 }
                 resultDir = destination
 
+                // Run the existing bounded Rust protection analysis as part of ordinary
+                // decompilation. This is diagnostic only: it never patches the input,
+                // disables checks, or blocks the decompiler engines.
+                setStatus("Rust: автоматический анализ защиты перед декомпиляцией…")
+                updateProgress("Анализ защиты", 0, 1, 1)
+                try {
+                    val protectionRaw = RustBridge.nativeAnalyzeProtectionDirectory(destination.absolutePath)
+                    val protectionValidation = RustBridge.nativeValidateProtectionAnalysis(protectionRaw)
+                    if (protectionValidation.startsWith("[BEBEBE_RUST_VALIDATION_ERROR]")) {
+                        error(protectionValidation.removePrefix("[BEBEBE_RUST_VALIDATION_ERROR]").trim())
+                    }
+                    val protectionReport = File(destination, "protection_analysis_report.txt")
+                    check(protectionReport.isFile) { "Rust не создал отчёт анализа защиты" }
+                    File(destination, "protection_analysis_status.txt").writeText(
+                        "Автоматический анализ защиты выполнен перед обычной декомпиляцией.\\n" +
+                            "Отчёт: protection_analysis_report.txt\\n" +
+                            "Режим: только статическая диагностика; исходный архив и классы не изменялись.\\n"
+                    )
+                    setStatus("Анализ защиты завершён; запускается обычная декомпиляция…")
+                } catch (protectionError: Throwable) {
+                    // Protection diagnostics are best-effort and must not prevent
+                    // CFR/Vineflower/Procyon from processing otherwise valid classes.
+                    File(destination, "protection_analysis_status.txt").writeText(
+                        "Автоматический анализ защиты не завершён: " +
+                            (protectionError.message ?: protectionError.javaClass.simpleName) + "\\n" +
+                            "Обычная декомпиляция продолжена без диагностического отчёта.\\n"
+                    )
+                    setStatus("Анализ защиты недоступен; продолжается обычная декомпиляция…")
+                }
+
                 // Ask Rust for both dependency/source sets in one bounded directory traversal.
                 val archiveCodeFiles = filesUnder(destination, "class,jar")
                 val classFiles = archiveCodeFiles.filter {
