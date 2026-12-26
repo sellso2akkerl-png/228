@@ -391,7 +391,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     }
     let mut entry_report=format!("ENTRY-POINT CANDIDATES (NAME HEURISTICS)\nCandidates: {}\nNot proof of reachability or execution.\n\n",summary.entry_point_candidates);
     for line in &entry_lines{entry_report.push_str(line);entry_report.push('\n');}
-    let coverage=format!("RUST BYTECODE COVERAGE\nCLASS files found: {}\nParsed: {}\nParse/size/read errors: {}\nMethods: {}\nMethods with Code: {}\nMethods with incomplete CFG: {}\nStructural basic blocks: {}\nBranches: {}\nConditional branches: {}\nSwitch instructions: {}\nInvalid branch targets: {}\nException table entries: {}\nValid exception handlers: {}\nInvalid exception ranges: {}\nConservative exception edges: {}\nInvocation sites: {}\n\nLimits: 20,000 CLASS files, 8 MiB each, 512 MiB aggregate input.\nCFG is a bounded structural pass over instruction lengths and branch offsets; it is not verifier-grade and does not establish semantic reachability. Exception ranges are validated against decoded instruction boundaries; protected blocks receive conservative handler edges. This is structural, not verifier-grade, and does not model which individual instructions can throw. Invalid targets and incomplete decoding are counted. Stack-height analysis covers a bounded category-1 subset, conditional and unconditional branches, tableswitch/lookupswitch targets, equal-height merges, local/array operations, and exception-handler entry heights. Calls, category-2 values, jsr/ret, full JVM type verification and verifier-grade frame semantics remain unsupported. Direct invocation links remain symbolic; reflection, bootstrap handles, indirect dispatch and runtime-generated calls are not fully resolved.\n",
+    let coverage=format!("RUST BYTECODE COVERAGE\nCLASS files found: {}\nParsed: {}\nParse/size/read errors: {}\nMethods: {}\nMethods with Code: {}\nMethods with incomplete CFG: {}\nStructural basic blocks: {}\nBranches: {}\nConditional branches: {}\nSwitch instructions: {}\nInvalid branch targets: {}\nException table entries: {}\nValid exception handlers: {}\nInvalid exception ranges: {}\nConservative exception edges: {}\nInvocation sites: {}\n\nLimits: 20,000 CLASS files, 8 MiB each, 512 MiB aggregate input.\nCFG is a bounded structural pass over instruction lengths and branch offsets; it is not verifier-grade and does not establish semantic reachability. Exception ranges are validated against decoded instruction boundaries; protected blocks receive conservative handler edges. This is structural, not verifier-grade, and does not model which individual instructions can throw. Invalid targets and incomplete decoding are counted. Stack-height analysis covers a bounded stack-slot subset, conditional and unconditional branches, tableswitch/lookupswitch targets, equal-height merges, local/array operations, exception-handler entry heights, and direct invocation effects when constant-pool method descriptors resolve. It does not perform JVM type verification; category-2 arithmetic/stack operations, jsr/ret, unresolved calls and verifier-grade frame semantics remain unsupported. Direct invocation links remain symbolic; reflection, bootstrap handles, indirect dispatch and runtime-generated calls are not fully resolved.\n",
         files.len(),summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.methods_with_code,summary.methods_with_incomplete_cfg,summary.total_basic_blocks,summary.total_branches,summary.total_conditional_branches,summary.total_switches,summary.invalid_branch_targets,summary.total_exception_handlers,summary.valid_exception_handlers,summary.invalid_exception_ranges,summary.total_exception_edges,summary.invocation_sites);
     fs::write(root.join("asm_analysis.csv"),asm_csv).map_err(|e|e.to_string())?;
     fs::write(root.join("protection_method_map.txt"),method_report).map_err(|e|e.to_string())?;
@@ -2435,6 +2435,50 @@ mod tests {
         assert_eq!(calls.len(),1);
         assert_eq!(calls[0].owner,"sample/Target");
         assert_eq!(calls[0].name,"run");
+    }
+
+    #[test]
+    fn accounts_for_resolved_jvm_invocation_stack_effects() {
+        assert_eq!(method_descriptor_stack_effect("(IJLjava/lang/Object;[I)D", false), Some((5,2)));
+        assert_eq!(method_descriptor_stack_effect("()V", true), Some((1,0)));
+        assert_eq!(method_descriptor_stack_effect("([[[I)Ljava/lang/String;", false), Some((1,1)));
+        assert_eq!(method_descriptor_stack_effect("(V)I", false), None);
+        assert_eq!(method_descriptor_stack_effect("([V)V", false), None);
+        assert_eq!(method_descriptor_stack_effect("(I)Vx", false), None);
+
+        let pool=vec![
+            CpItem::Empty,
+            CpItem::Ref(10,2,3),
+            CpItem::Class(4),
+            CpItem::NameAndType(5,6),
+            CpItem::Utf8("sample/Target".to_owned()),
+            CpItem::Utf8("sum".to_owned()),
+            CpItem::Utf8("(II)I".to_owned())
+        ];
+        // iconst_1; iconst_2; invokestatic #1; ireturn
+        let static_call=analyze_jvm_control_flow_with_pool(&[0x04,0x05,0xb8,0x00,0x01,0xac],&[],Some(&pool));
+        assert!(static_call.stack_analysis_complete);
+        assert_eq!(static_call.max_stack_height,2);
+        assert_eq!(static_call.stack_underflow_count,0);
+
+        let instance_pool=vec![
+            CpItem::Empty,
+            CpItem::Ref(10,2,3),
+            CpItem::Class(4),
+            CpItem::NameAndType(5,6),
+            CpItem::Utf8("sample/Target".to_owned()),
+            CpItem::Utf8("run".to_owned()),
+            CpItem::Utf8("()V".to_owned())
+        ];
+        // aconst_null; invokevirtual #1; return
+        let virtual_call=analyze_jvm_control_flow_with_pool(&[0x01,0xb6,0x00,0x01,0xb1],&[],Some(&instance_pool));
+        assert!(virtual_call.stack_analysis_complete);
+        assert_eq!(virtual_call.max_stack_height,1);
+        assert_eq!(virtual_call.stack_underflow_count,0);
+
+        // Without a constant pool, invocation stack effects remain unknown.
+        let unresolved=analyze_jvm_control_flow(&[0x01,0xb8,0x00,0x01,0xb1]);
+        assert!(!unresolved.stack_analysis_complete);
     }
 
     #[test]
