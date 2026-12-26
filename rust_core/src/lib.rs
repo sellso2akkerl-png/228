@@ -540,7 +540,7 @@ pub fn scan_class_directory_protection(root: &Path) -> Result<ProtectionScanRepo
     });
     let mut output = Vec::new();
     write_protection_report(&report, &mut output)?;
-    output.extend_from_slice(format!("\nShort/ambiguous CLASS filenames: {}\n", obfuscated_names).as_bytes());
+    output.extend_from_slice(format!("\nShort/ambiguous declared JVM class names: {}\n", obfuscated_names).as_bytes());
     fs::write(root.join("protection_rust_report.txt"), output).map_err(|e| e.to_string())?;
     Ok(report)
 }
