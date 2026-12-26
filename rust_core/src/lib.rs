@@ -1585,10 +1585,58 @@ fn analyze_linear_jvm_stack_height(code: &[u8], exception_ranges: &[(usize, usiz
     struct Insn { len: usize, pop: usize, push: usize, branch: i8 }
     // branch: 0=fall through, 1=conditional, 2=unconditional, 3=terminal
     let mut instructions = BTreeMap::<usize, Insn>::new();
+    let mut switch_targets = BTreeMap::<usize, Vec<usize>>::new();
     let mut pc = 0usize;
     while pc < code.len() {
         let op = code[pc];
         let insn = match op {
+            0xaa | 0xab => {
+                let padding = (4 - ((pc + 1) % 4)) % 4;
+                let base = pc.checked_add(1 + padding).ok_or(()) ;
+                let Ok(base) = base else { return (0,0,false); };
+                let Some(header_end) = base.checked_add(if op == 0xaa { 12 } else { 8 }) else { return (0,0,false); };
+                if header_end > code.len() { return (0,0,false); }
+                let default = i32::from_be_bytes(code[base..base+4].try_into().unwrap());
+                let mut targets = Vec::new();
+                let Some(default_target) = (pc as i64).checked_add(default as i64).and_then(|v| usize::try_from(v).ok()) else { return (0,0,false); };
+                targets.push(default_target);
+                let payload_bytes = if op == 0xaa {
+                    let low = i32::from_be_bytes(code[base+4..base+8].try_into().unwrap());
+                    let high = i32::from_be_bytes(code[base+8..base+12].try_into().unwrap());
+                    if high < low { return (0,0,false); }
+                    let count = (high as i64) - (low as i64) + 1;
+                    let Ok(count) = usize::try_from(count) else { return (0,0,false); };
+                    let Some(bytes) = count.checked_mul(4) else { return (0,0,false); };
+                    let Some(end) = header_end.checked_add(bytes) else { return (0,0,false); };
+                    if end > code.len() { return (0,0,false); }
+                    for chunk in code[header_end..end].chunks_exact(4) {
+                        let offset = i32::from_be_bytes(chunk.try_into().unwrap());
+                        let Some(target) = (pc as i64).checked_add(offset as i64).and_then(|v| usize::try_from(v).ok()) else { return (0,0,false); };
+                        targets.push(target);
+                    }
+                    bytes
+                } else {
+                    let pairs = i32::from_be_bytes(code[base+4..base+8].try_into().unwrap());
+                    if pairs < 0 { return (0,0,false); }
+                    let Ok(count) = usize::try_from(pairs) else { return (0,0,false); };
+                    let Some(bytes) = count.checked_mul(8) else { return (0,0,false); };
+                    let Some(end) = header_end.checked_add(bytes) else { return (0,0,false); };
+                    if end > code.len() { return (0,0,false); }
+                    let mut previous_key = None;
+                    for pair in code[header_end..end].chunks_exact(8) {
+                        let key = i32::from_be_bytes(pair[0..4].try_into().unwrap());
+                        if previous_key.is_some_and(|previous| key <= previous) { return (0,0,false); }
+                        previous_key = Some(key);
+                        let offset = i32::from_be_bytes(pair[4..8].try_into().unwrap());
+                        let Some(target) = (pc as i64).checked_add(offset as i64).and_then(|v| usize::try_from(v).ok()) else { return (0,0,false); };
+                        targets.push(target);
+                    }
+                    bytes
+                };
+                let Some(len) = 1usize.checked_add(padding).and_then(|v| v.checked_add(if op == 0xaa { 12 } else { 8 })).and_then(|v| v.checked_add(payload_bytes)) else { return (0,0,false); };
+                switch_targets.insert(pc, targets);
+                Insn { len, pop:1, push:0, branch:4 }
+            }
             0x00 => Insn { len:1,pop:0,push:0,branch:0 },
             0x01..=0x08 | 0x0b..=0x0d => Insn { len:1,pop:0,push:1,branch:0 },
             0x10 => Insn { len:2,pop:0,push:1,branch:0 },
@@ -1613,7 +1661,7 @@ fn analyze_linear_jvm_stack_height(code: &[u8], exception_ranges: &[(usize, usiz
             0xc8 => Insn { len:5,pop:0,push:0,branch:2 },
             0xb1 => Insn { len:1,pop:0,push:0,branch:3 },
             0xac | 0xae | 0xb0 => Insn { len:1,pop:1,push:0,branch:3 },
-            0xad | 0xaf | 0xa8..=0xaa | 0xab | 0xa9 | 0xb2..=0xc5 | 0xc9 => return (0,0,false),
+            0xad | 0xaf | 0xa8 | 0xa9 | 0xb2..=0xc5 | 0xc9 => return (0,0,false),
             0x16 | 0x18 | 0x1e..=0x21 | 0x26..=0x29 | 0x2f | 0x31 | 0x37 | 0x39 | 0x3f..=0x42 | 0x47..=0x4a | 0x50 | 0x52 => return (0,0,false),
             _ => return (0,0,false),
         };
@@ -1653,6 +1701,10 @@ fn analyze_linear_jvm_stack_height(code: &[u8], exception_ranges: &[(usize, usiz
         let mut successors=Vec::new();
         let next=at+insn.len;
         if insn.branch==0 || insn.branch==1 { if next<code.len(){successors.push(next);} }
+        if insn.branch==4 {
+            if let Some(targets)=switch_targets.get(&at) { successors.extend(targets.iter().copied()); }
+            else { complete=false; }
+        }
         if insn.branch==1 || insn.branch==2 {
             let offset=if code[at]==0xc8 {
                 i32::from_be_bytes(code[at+1..at+5].try_into().unwrap()) as i64
@@ -2242,6 +2294,26 @@ mod tests {
         assert!(array.stack_analysis_complete);
         assert_eq!(array.max_stack_height, 2);
         assert_eq!(array.stack_underflow_count, 0);
+
+        // Both tableswitch outcomes reach the same return with an empty stack.
+        let tableswitch = analyze_jvm_control_flow(&[
+            0x03, 0xaa, 0, 0, 0,
+            0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 20, 0xb1,
+        ]);
+        assert!(tableswitch.stack_analysis_complete);
+        assert_eq!(tableswitch.max_stack_height, 1);
+
+        // lookupswitch default and key target both reach the same return.
+        let lookupswitch = analyze_jvm_control_flow(&[
+            0x03, 0xab, 0, 0, 0,
+            0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 20, 0xb1,
+        ]);
+        assert!(lookupswitch.stack_analysis_complete);
+        assert_eq!(lookupswitch.max_stack_height, 1);
+
+        let malformed_switch = analyze_jvm_control_flow(&[0x03, 0xaa, 0, 0, 0, 0, 0, 0, 20]);
+        assert!(!malformed_switch.stack_analysis_complete);
     }
 
     #[test]
