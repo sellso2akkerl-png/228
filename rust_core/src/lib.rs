@@ -1515,7 +1515,7 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
                 for off in offsets {
                     let target=pc as i64+off;
                     if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
-                    else {leaders.insert(target as usize);}
+                    else {leaders.insert(target as usize); pending_branch_targets.push(target as usize);}
                 }
                 let total=1+pad+8+(pairs as usize)*8;
                 if pc+total<code.len(){leaders.insert(pc+total);}
