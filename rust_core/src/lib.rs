@@ -467,7 +467,14 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
 /// ambiguous simple names, but does not claim that a class is obfuscated.
 fn is_obfuscated_class_name(internal_name: &str) -> bool {
     let simple = internal_name.rsplit('/').next().unwrap_or(internal_name);
-    let simple = simple.rsplit(' Method-level invocation
+    let simple = simple.rsplit('$').next().unwrap_or(simple);
+    let chars: Vec<char> = simple.chars().collect();
+    if chars.is_empty() { return false; }
+    chars.len() <= 2
+        || (chars.len() <= 4 && chars.iter().all(|ch| "IlO0_123456789".contains(*ch)))
+}
+
+/// Static protection indicators over extracted CLASS files. Method-level invocation
 /// analysis is performed by analyze_class_directory_graph; this string scan remains heuristic.
 pub fn scan_class_directory_protection(root: &Path) -> Result<ProtectionScanReport, String> {
     if !root.is_dir() { return Err("Analysis directory does not exist".to_owned()); }
