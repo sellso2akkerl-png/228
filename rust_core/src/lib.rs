@@ -2436,7 +2436,7 @@ mod tests {
         write_combined_protection_report(root.path(),&report,&graph).unwrap();
         let output=fs::read_to_string(root.path().join("protection_analysis_report.txt")).unwrap();
         assert!(output.contains("CLASS разобрано: 3"));
-        assert!(output.contains("Повторяющиеся имена классов: 0"));
+        assert!(output.contains("Повторяющихся имён JVM-классов: 0"));
         assert!(output.contains("reflection_dynamic_calls: 2 классов"));
         assert!(output.contains("network: 4"));
         assert!(output.contains("JVM CONTROL-FLOW COVERAGE"));
@@ -4301,8 +4301,8 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeModuleInventory
 
 pub fn write_combined_protection_report(root:&Path,report:&ProtectionScanReport,graph:&ClassGraphSummary)->Result<(),String>{
     let mut summary=format!(
-        "СТАТИЧЕСКИЙ АНАЛИЗ ЗАЩИТЫ · RUST CORE\n\nCLASS разобрано: {}\nОшибок разбора: {}\nМетодов: {}\nПрямых вызовов: {}\nВнутренних связей методов: {}\nВнешних/неразрешённых ссылок: {}\nКандидатов точек входа по имени: {}\nИндекс методов ограничен 200 000: {}\n\nИНДИКАТОРЫ (эвристика по строкам constant pool)\n",
-        report.classes_scanned,report.classes_with_parse_errors,graph.methods,graph.invocation_sites,
+        "СТАТИЧЕСКИЙ АНАЛИЗ ЗАЩИТЫ · RUST CORE\n\nCLASS разобрано: {}\nОшибок разбора: {}\nПовторяющихся имён JVM-классов: {}\nМетодов: {}\nПрямых вызовов: {}\nВнутренних связей методов: {}\nВнешних/неразрешённых ссылок: {}\nКандидатов точек входа по имени: {}\nИндекс методов ограничен 200 000: {}\n\nИНДИКАТОРЫ (эвристика по строкам constant pool)\n",
+        report.classes_scanned,report.classes_with_parse_errors,graph.duplicate_class_names,graph.methods,graph.invocation_sites,
         graph.internal_method_links,graph.unresolved_method_links,graph.entry_point_candidates,graph.method_index_truncated
     );
     for indicator in &report.indicators{
