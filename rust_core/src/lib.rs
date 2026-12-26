@@ -2058,6 +2058,8 @@ mod tests {
         assert!(output.contains("CLASS разобрано: 3"));
         assert!(output.contains("reflection_dynamic_calls: 2 классов"));
         assert!(output.contains("network: 4"));
+        assert!(output.contains("JVM CONTROL-FLOW COVERAGE"));
+        assert!(output.contains("Консервативных exception edges: 0"));
         assert!(output.contains("heuristic only"));
     }
 
@@ -3748,6 +3750,13 @@ pub fn write_combined_protection_report(root:&Path,report:&ProtectionScanReport,
         summary.push_str(&format!("{}: {} классов\n",indicator.category,indicator.matching_classes));
         if !indicator.matched_strings.is_empty(){summary.push_str(&format!("  Строки: {}\n",indicator.matched_strings.join(", ")));}
     }
+    summary.push_str(&format!(
+        "\nJVM CONTROL-FLOW COVERAGE (ограниченный структурный анализ)\nМетодов с Code: {}\nМетодов с неполным CFG: {}\nБазовых блоков: {}\nВетвлений: {} (условных: {})\nSwitch: {}\nНекорректных целей ветвления: {}\nЗаписей exception table: {} (валидных обработчиков: {})\nНекорректных диапазонов исключений: {}\nКонсервативных exception edges: {}\n",
+        graph.methods_with_code, graph.methods_with_incomplete_cfg, graph.total_basic_blocks,
+        graph.total_branches, graph.total_conditional_branches, graph.total_switches,
+        graph.invalid_branch_targets, graph.total_exception_handlers, graph.valid_exception_handlers,
+        graph.invalid_exception_ranges, graph.total_exception_edges
+    ));
     summary.push_str("\nAPI-СЕМЕЙСТВА (прямые инструкции вызова)\n");
     for (family,count) in &graph.api_families{summary.push_str(&format!("{family}: {count}\n"));}
     summary.push_str("\nСозданы отчёты: asm_analysis.csv, protection_method_map.txt, protection_class_map.txt, protection_api_map.txt, protection_entry_points.txt, protection_coverage_report.txt.\n\nОграничения: статический анализ не доказывает достижимость или выполнение; рефлексия, bootstrap handles, динамическая генерация, DEX и native-код не анализируются полностью.\n");
