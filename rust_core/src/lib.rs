@@ -2168,6 +2168,18 @@ mod tests {
         assert!(!branched.stack_analysis_complete);
         let category_two = analyze_jvm_control_flow(&[0x09, 0x58, 0xb1]);
         assert!(!category_two.stack_analysis_complete);
+
+        // iconst_1; istore_0; iload_0; iconst_2; iadd; ireturn
+        let locals = analyze_jvm_control_flow(&[0x04, 0x3b, 0x1a, 0x05, 0x60, 0xac]);
+        assert!(locals.stack_analysis_complete);
+        assert_eq!(locals.max_stack_height, 2);
+        assert_eq!(locals.stack_underflow_count, 0);
+
+        // iconst_0; iconst_1; iaload; ireturn
+        let array = analyze_jvm_control_flow(&[0x03, 0x04, 0x2e, 0xac]);
+        assert!(array.stack_analysis_complete);
+        assert_eq!(array.max_stack_height, 2);
+        assert_eq!(array.stack_underflow_count, 0);
     }
 
     #[test]
