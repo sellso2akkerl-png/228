@@ -2101,6 +2101,24 @@ mod tests {
     }
 
     #[test]
+    fn adds_exception_handler_blocks_and_edges_only_at_instruction_boundaries() {
+        // nop; nop; return; handler: return
+        let code=[0x00,0x00,0xb1,0xb1];
+        let cfg=analyze_jvm_control_flow_with_exceptions(&code,&[(0,2,3)]);
+        assert!(cfg.complete);
+        assert_eq!(cfg.exception_handler_count,1);
+        assert_eq!(cfg.valid_exception_handlers,1);
+        assert_eq!(cfg.invalid_exception_ranges,0);
+        assert_eq!(cfg.exception_edge_count,1);
+        assert_eq!(cfg.basic_block_count,3);
+
+        let invalid=analyze_jvm_control_flow_with_exceptions(&code,&[(1,3,3)]);
+        assert_eq!(invalid.valid_exception_handlers,0);
+        assert_eq!(invalid.invalid_exception_ranges,1);
+        assert_eq!(invalid.exception_edge_count,0);
+    }
+
+    #[test]
     fn decodes_method_invocations_from_bytecode() {
         let pool=vec![
             CpItem::Empty,
