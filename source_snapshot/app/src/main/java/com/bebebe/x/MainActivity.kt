@@ -326,11 +326,19 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density + 0.5f).toInt()
 
-    private fun rounded(colors: IntArray, radius: Float): GradientDrawable =
-        GradientDrawable(
-            if (colors.size > 1) GradientDrawable.Orientation.TL_BR else GradientDrawable.Orientation.LEFT_RIGHT,
-            colors
+    private fun rounded(colors: IntArray, radius: Float): GradientDrawable {
+        // GradientDrawable may create a LinearGradient internally; Android requires
+        // at least two colors. Duplicate a single color to keep a solid-looking fill.
+        val safeColors = when {
+            colors.isEmpty() -> intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT)
+            colors.size == 1 -> intArrayOf(colors[0], colors[0])
+            else -> colors
+        }
+        return GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            safeColors
         ).apply { cornerRadius = radius }
+    }
 
     private fun sectionTitle(value: String): TextView =
         label(value, 11f, muted, true).apply {
