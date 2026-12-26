@@ -293,6 +293,15 @@ fn csv_quote(value:&str)->String{
     out.push('"');out
 }
 
+/// Conservative name-only candidate filter; constructors and class initializers
+/// are deliberately excluded because they are not application entry points.
+fn is_entry_point_name_candidate(name: &str) -> bool {
+    matches!(name,
+        "main" | "premain" | "agentmain" |
+        "onInitialize" | "onEnable" | "onDisable" | "onCreate"
+    )
+}
+
 /// Classifies direct JVM invocation references into broad API families.
 /// Exact owner checks are used for native loading to avoid treating every method
 /// named "load" as a native-library operation.
@@ -365,7 +374,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
             } else {
                 method_index_truncated=true;
             }
-            if ["main","init","onInitialize","onEnable","onDisable","onCreate","premain","agentmain"].contains(&method.name.as_str()){
+            if is_entry_point_name_candidate(&method.name){
                 summary.entry_point_candidates+=1;
                 if entry_lines.len()<10_000{entry_lines.push(format!("{}#{}{} [name heuristic]",class.class_name,method.name,method.descriptor));}
             }
@@ -4782,6 +4791,25 @@ pub fn validate_protection_analysis_result(raw_json: &str) -> Result<(), String>
         return Err("Missing protection-analysis report file".to_owned());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod entry_point_candidate_tests {
+    use super::is_entry_point_name_candidate;
+
+    #[test]
+    fn recognizes_common_launch_and_lifecycle_names() {
+        for name in ["main", "premain", "agentmain", "onInitialize", "onEnable", "onDisable", "onCreate"] {
+            assert!(is_entry_point_name_candidate(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn excludes_initializers_and_generic_init_name() {
+        for name in ["<init>", "<clinit>", "init", "run", "start"] {
+            assert!(!is_entry_point_name_candidate(name), "{name}");
+        }
+    }
 }
 
 #[cfg(test)]
