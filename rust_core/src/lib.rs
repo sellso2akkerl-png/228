@@ -1586,7 +1586,7 @@ fn analyze_linear_jvm_stack_height(code: &[u8]) -> (usize, usize, bool) {
         let op = code[pc];
         let (len, pop, push) = match op {
             0x00 => (1, 0, 0),                         // nop
-            0x01..=0x04 | 0x0b..=0x0d => (1, 0, 1), // null/int/float constants
+            0x01..=0x08 | 0x0b..=0x0d => (1, 0, 1), // null/int/float constants
             0x10 => (2, 0, 1),                         // bipush
             0x11 => (3, 0, 1),                         // sipush
             0x57 => (1, 1, 0),                         // pop
