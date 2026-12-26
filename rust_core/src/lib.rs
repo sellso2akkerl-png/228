@@ -1704,7 +1704,14 @@ fn analyze_linear_jvm_stack_height(code: &[u8], exception_ranges: &[(usize, usiz
         maximum=maximum.max(height);
         let mut successors=Vec::new();
         let next=at+insn.len;
-        if insn.branch==0 || insn.branch==1 { if next<code.len(){successors.push(next);} }
+        if insn.branch==0 || insn.branch==1 {
+            if next<code.len() {
+                successors.push(next);
+            } else {
+                // Reachable fall-through past the end of Code is malformed.
+                complete=false;
+            }
+        }
         if insn.branch==4 {
             if let Some(targets)=switch_targets.get(&at) { successors.extend(targets.iter().copied()); }
             else { complete=false; }
@@ -2275,6 +2282,13 @@ mod tests {
         let invalid = analyze_jvm_control_flow(&[0x57, 0xb1]);
         assert!(!invalid.stack_analysis_complete);
         assert_eq!(invalid.stack_underflow_count, 1);
+
+        // Reachable fall-through at the end of Code is not a valid method exit.
+        let fallthrough = analyze_jvm_control_flow(&[0x00]);
+        assert!(!fallthrough.stack_analysis_complete);
+        // Conditional branch has a valid backward target but no fall-through instruction.
+        let conditional_fallthrough = analyze_jvm_control_flow(&[0x03, 0x99, 0xff, 0xff]);
+        assert!(!conditional_fallthrough.stack_analysis_complete);
 
         // Both conditional successors reach returns with the same stack height.
         let branched = analyze_jvm_control_flow(&[0x03, 0x99, 0x00, 0x04, 0x00, 0xb1, 0xb1]);
