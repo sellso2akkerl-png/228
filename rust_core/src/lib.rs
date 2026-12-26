@@ -1339,6 +1339,7 @@ pub struct JvmControlFlowSummary {
     pub exception_handler_count: usize,
     pub valid_exception_handlers: usize,
     pub invalid_exception_ranges: usize,
+    pub exception_edge_count: usize,
     pub complete: bool,
 }
 
@@ -1432,9 +1433,15 @@ fn resolve_invocation(pool:&[CpItem],index:u16)->Option<ClassMethodReference>{
 /// Bounded structural CFG pass: identifies instruction boundaries and basic-block leaders.
 /// It does not evaluate stack types, exception edges, or semantic reachability.
 pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
+    analyze_jvm_control_flow_with_exceptions(code, &[])
+}
+
+fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(usize, usize, usize)]) -> JvmControlFlowSummary {
     use std::collections::BTreeSet;
     let mut leaders = BTreeSet::new();
+    let mut instruction_boundaries = BTreeSet::new();
     if !code.is_empty() { leaders.insert(0usize); }
+    instruction_boundaries.insert(code.len());
     let mut pc = 0usize;
     let mut instruction_count = 0usize;
     let mut branch_count = 0usize;
@@ -1443,6 +1450,7 @@ pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
     let mut invalid_branch_targets = 0usize;
     let mut complete = true;
     while pc < code.len() {
+        instruction_boundaries.insert(pc);
         let op = code[pc];
         let mut len = match op {
             0x10|0x12|0x15..=0x19|0x36..=0x3a|0xa9|0xbc => 2,
@@ -1528,9 +1536,29 @@ pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
         instruction_count+=1;
     }
     if pc!=code.len(){complete=false;}
+    let mut valid_exception_handlers=0usize;
+    let mut invalid_exception_ranges=0usize;
+    let mut exception_edge_count=0usize;
+    for &(start, end, handler) in exception_ranges {
+        let valid = start < end && end <= code.len()
+            && instruction_boundaries.contains(&start)
+            && instruction_boundaries.contains(&end)
+            && instruction_boundaries.contains(&handler)
+            && handler < code.len();
+        if !valid {
+            invalid_exception_ranges += 1;
+            continue;
+        }
+        valid_exception_handlers += 1;
+        leaders.insert(start);
+        if end < code.len() { leaders.insert(end); }
+        leaders.insert(handler);
+        exception_edge_count += leaders.range(start..end).count();
+    }
     JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,
-        conditional_branch_count,switch_count,invalid_branch_targets,exception_handler_count:0,
-        valid_exception_handlers:0,invalid_exception_ranges:0,complete}
+        conditional_branch_count,switch_count,invalid_branch_targets,
+        exception_handler_count:exception_ranges.len(),valid_exception_handlers,
+        invalid_exception_ranges,exception_edge_count,complete}
 }
 
 fn scan_code_invocations(code:&[u8],pool:&[CpItem])->Vec<ClassMethodReference>{
@@ -1709,32 +1737,34 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
                     if code_end > end { return Err("Code bytecode exceeds Code attribute".to_owned()); }
                     let code = &bytes[code_start..code_end];
                     invocations = scan_code_invocations(code, &pool);
-                    control_flow = Some(analyze_jvm_control_flow(code));
-                    // Code attribute exception_table follows the bytecode array.
+                    // Parse exception_table before building the CFG so handler
+                    // boundaries and exceptional edges participate in blocks.
+                    let mut exception_ranges=Vec::new();
+                    let mut invalid_catch_entries=0usize;
+                    let mut exception_table_complete=true;
                     if code_end.saturating_add(2)<=end {
                         let count=u16::from_be_bytes([bytes[code_end],bytes[code_end+1]]) as usize;
                         let table_start=code_end+2;
                         if let Some(table_bytes)=count.checked_mul(8) {
                             if table_start.checked_add(table_bytes).is_some_and(|v|v<=end) {
-                                if let Some(cfg)=control_flow.as_mut() {
-                                    cfg.exception_handler_count=count;
-                                    for entry in 0..count {
-                                        let at=table_start+entry*8;
-                                        let start=u16::from_be_bytes([bytes[at],bytes[at+1]]) as usize;
-                                        let finish=u16::from_be_bytes([bytes[at+2],bytes[at+3]]) as usize;
-                                        let handler=u16::from_be_bytes([bytes[at+4],bytes[at+5]]) as usize;
-                                        let catch_type=u16::from_be_bytes([bytes[at+6],bytes[at+7]]);
-                                        let valid_catch=catch_type==0 || matches!(pool.get(catch_type as usize),Some(CpItem::Class(_)));
-                                        if start<finish && finish<=code.len() && handler<code.len() && valid_catch {
-                                            cfg.valid_exception_handlers+=1;
-                                        } else {
-                                            cfg.invalid_exception_ranges+=1;
-                                        }
-                                    }
+                                for entry in 0..count {
+                                    let at=table_start+entry*8;
+                                    let start=u16::from_be_bytes([bytes[at],bytes[at+1]]) as usize;
+                                    let finish=u16::from_be_bytes([bytes[at+2],bytes[at+3]]) as usize;
+                                    let handler=u16::from_be_bytes([bytes[at+4],bytes[at+5]]) as usize;
+                                    let catch_type=u16::from_be_bytes([bytes[at+6],bytes[at+7]]);
+                                    if catch_type==0 || matches!(pool.get(catch_type as usize),Some(CpItem::Class(_))) {
+                                        exception_ranges.push((start,finish,handler));
+                                    } else { invalid_catch_entries+=1; }
                                 }
-                            } else if let Some(cfg)=control_flow.as_mut() { cfg.complete=false; }
-                        } else if let Some(cfg)=control_flow.as_mut() { cfg.complete=false; }
-                    } else if let Some(cfg)=control_flow.as_mut() { cfg.complete=false; }
+                            } else { exception_table_complete=false; }
+                        } else { exception_table_complete=false; }
+                    } else { exception_table_complete=false; }
+                    let mut cfg=analyze_jvm_control_flow_with_exceptions(code,&exception_ranges);
+                    cfg.exception_handler_count=exception_ranges.len()+invalid_catch_entries;
+                    cfg.invalid_exception_ranges+=invalid_catch_entries;
+                    cfg.complete &= exception_table_complete;
+                    control_flow=Some(cfg);
                 }
             }
             if attribute_name == "Signature" && attribute_length == 2 {
