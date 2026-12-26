@@ -280,6 +280,7 @@ pub struct ClassGraphSummary{
     pub methods_with_code:usize,pub methods_with_incomplete_cfg:usize,pub total_basic_blocks:usize,
     pub total_branches:usize,pub total_conditional_branches:usize,pub total_switches:usize,
     pub invalid_branch_targets:usize,
+    pub total_exception_handlers:usize,pub valid_exception_handlers:usize,pub invalid_exception_ranges:usize,
 }
 
 fn csv_quote(value:&str)->String{
@@ -294,7 +295,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     if !root.is_dir(){return Err("Analysis directory does not exist".to_owned());}
     let mut files=Vec::new();collect_files_limited(&root,"class",&mut files,20_000)?;
     let mut total=0u64;let mut methods_set=HashSet::new();let mut method_index_truncated=false;
-    let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,methods:0,invocation_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,method_index_truncated:false,api_families:BTreeMap::new(),methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0};
+    let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,methods:0,invocation_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,method_index_truncated:false,api_families:BTreeMap::new(),methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0,total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0,total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0};
     let mut class_lines=Vec::new();let mut entry_lines=Vec::new();
     for file in &files{
         let size=match fs::metadata(file){Ok(v)=>v.len(),Err(_)=>{summary.classes_with_errors+=1;continue;}};
@@ -318,6 +319,9 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
                 summary.total_conditional_branches=summary.total_conditional_branches.saturating_add(cfg.conditional_branch_count);
                 summary.total_switches=summary.total_switches.saturating_add(cfg.switch_count);
                 summary.invalid_branch_targets=summary.invalid_branch_targets.saturating_add(cfg.invalid_branch_targets);
+                summary.total_exception_handlers=summary.total_exception_handlers.saturating_add(cfg.exception_handler_count);
+                summary.valid_exception_handlers=summary.valid_exception_handlers.saturating_add(cfg.valid_exception_handlers);
+                summary.invalid_exception_ranges=summary.invalid_exception_ranges.saturating_add(cfg.invalid_exception_ranges);
             }
             if methods_set.len()<200_000 {
                 methods_set.insert(format!("{}#{}{}",class.class_name,method.name,method.descriptor));
@@ -367,8 +371,8 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
         }
     }
     summary.method_index_truncated=method_index_truncated;
-    let mut method_report=format!("RUST JVM METHOD INVOCATION MAP\nClasses parsed: {}\nClasses with errors: {}\nMethods: {}\nMethods with Code: {}\nMethods with incomplete CFG: {}\nBasic blocks (structural): {}\nBranches: {}\nConditional branches: {}\nSwitch instructions: {}\nInvalid branch targets: {}\nDirect invocation sites: {}\nResolved internal method links: {}\nUnresolved/external links: {}\nMethod index truncated at 200,000: {}\n\n",
-        summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.methods_with_code,summary.methods_with_incomplete_cfg,summary.total_basic_blocks,summary.total_branches,summary.total_conditional_branches,summary.total_switches,summary.invalid_branch_targets,summary.invocation_sites,summary.internal_method_links,summary.unresolved_method_links,summary.method_index_truncated);
+    let mut method_report=format!("RUST JVM METHOD INVOCATION MAP\nClasses parsed: {}\nClasses with errors: {}\nMethods: {}\nMethods with Code: {}\nMethods with incomplete CFG: {}\nBasic blocks (structural): {}\nBranches: {}\nConditional branches: {}\nSwitch instructions: {}\nInvalid branch targets: {}\nException table entries: {}\nValid exception handlers: {}\nInvalid exception ranges: {}\nDirect invocation sites: {}\nResolved internal method links: {}\nUnresolved/external links: {}\nMethod index truncated at 200,000: {}\n\n",
+        summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.methods_with_code,summary.methods_with_incomplete_cfg,summary.total_basic_blocks,summary.total_branches,summary.total_conditional_branches,summary.total_switches,summary.invalid_branch_targets,summary.total_exception_handlers,summary.valid_exception_handlers,summary.invalid_exception_ranges,summary.invocation_sites,summary.internal_method_links,summary.unresolved_method_links,summary.method_index_truncated);
     for line in &method_lines{method_report.push_str(line);method_report.push('\n');}
     let mut class_report=format!("RUST CLASS MAP\nClasses parsed: {}\n\n",summary.classes_parsed);
     for line in &class_lines{class_report.push_str(line);class_report.push('\n');}
@@ -379,8 +383,8 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     }
     let mut entry_report=format!("ENTRY-POINT CANDIDATES (NAME HEURISTICS)\nCandidates: {}\nNot proof of reachability or execution.\n\n",summary.entry_point_candidates);
     for line in &entry_lines{entry_report.push_str(line);entry_report.push('\n');}
-    let coverage=format!("RUST BYTECODE COVERAGE\nCLASS files found: {}\nParsed: {}\nParse/size/read errors: {}\nMethods: {}\nMethods with Code: {}\nMethods with incomplete CFG: {}\nStructural basic blocks: {}\nBranches: {}\nConditional branches: {}\nSwitch instructions: {}\nInvalid branch targets: {}\nInvocation sites: {}\n\nLimits: 20,000 CLASS files, 8 MiB each, 512 MiB aggregate input.\nCFG is a bounded structural pass over instruction lengths and branch offsets; it is not verifier-grade, omits exception edges and does not establish semantic reachability. Invalid targets and incomplete decoding are counted. Direct invocation links remain symbolic; reflection, bootstrap handles, indirect dispatch and runtime-generated calls are not fully resolved.\n",
-        files.len(),summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.methods_with_code,summary.methods_with_incomplete_cfg,summary.total_basic_blocks,summary.total_branches,summary.total_conditional_branches,summary.total_switches,summary.invalid_branch_targets,summary.invocation_sites);
+    let coverage=format!("RUST BYTECODE COVERAGE\nCLASS files found: {}\nParsed: {}\nParse/size/read errors: {}\nMethods: {}\nMethods with Code: {}\nMethods with incomplete CFG: {}\nStructural basic blocks: {}\nBranches: {}\nConditional branches: {}\nSwitch instructions: {}\nInvalid branch targets: {}\nException table entries: {}\nValid exception handlers: {}\nInvalid exception ranges: {}\nInvocation sites: {}\n\nLimits: 20,000 CLASS files, 8 MiB each, 512 MiB aggregate input.\nCFG is a bounded structural pass over instruction lengths and branch offsets; it is not verifier-grade, omits exception edges and does not establish semantic reachability. Invalid targets and incomplete decoding are counted. Direct invocation links remain symbolic; reflection, bootstrap handles, indirect dispatch and runtime-generated calls are not fully resolved.\n",
+        files.len(),summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.methods_with_code,summary.methods_with_incomplete_cfg,summary.total_basic_blocks,summary.total_branches,summary.total_conditional_branches,summary.total_switches,summary.invalid_branch_targets,summary.total_exception_handlers,summary.valid_exception_handlers,summary.invalid_exception_ranges,summary.invocation_sites);
     fs::write(root.join("asm_analysis.csv"),asm_csv).map_err(|e|e.to_string())?;
     fs::write(root.join("protection_method_map.txt"),method_report).map_err(|e|e.to_string())?;
     fs::write(root.join("protection_class_map.txt"),class_report).map_err(|e|e.to_string())?;
