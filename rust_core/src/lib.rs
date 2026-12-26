@@ -1313,6 +1313,17 @@ pub struct ClassFieldInfo {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct JvmControlFlowSummary {
+    pub instruction_count: usize,
+    pub basic_block_count: usize,
+    pub branch_count: usize,
+    pub conditional_branch_count: usize,
+    pub switch_count: usize,
+    pub invalid_branch_targets: usize,
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ClassMethodInfo {
     pub name: String,
     pub descriptor: String,
@@ -1322,6 +1333,7 @@ pub struct ClassMethodInfo {
     pub signature: Option<String>,
     pub declared_exceptions: Vec<String>,
     pub invocations: Vec<ClassMethodReference>,
+    pub control_flow: Option<JvmControlFlowSummary>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1396,6 +1408,107 @@ fn resolve_invocation(pool:&[CpItem],index:u16)->Option<ClassMethodReference>{
         }
         _=>None
     }
+}
+
+/// Bounded structural CFG pass: identifies instruction boundaries and basic-block leaders.
+/// It does not evaluate stack types, exception edges, or semantic reachability.
+pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
+    use std::collections::BTreeSet;
+    let mut leaders = BTreeSet::new();
+    if !code.is_empty() { leaders.insert(0usize); }
+    let mut pc = 0usize;
+    let mut instruction_count = 0usize;
+    let mut branch_count = 0usize;
+    let mut conditional_branch_count = 0usize;
+    let mut switch_count = 0usize;
+    let mut invalid_branch_targets = 0usize;
+    let mut complete = true;
+    while pc < code.len() {
+        let op = code[pc];
+        let mut len = match op {
+            0x10|0x12|0x15..=0x19|0x36..=0x3a|0xa9|0xbc => 2,
+            0x11|0x13|0x14|0x84|0x99..=0xa8|0xb2..=0xb8|0xbb|0xbd|0xc0|0xc1|0xc6|0xc7 => 3,
+            0xb9|0xba|0xc8|0xc9 => 5,
+            0xc5 => 4,
+            0xc4 => {
+                if pc+1>=code.len(){complete=false;break;}
+                if code[pc+1]==0x84 {6} else {4}
+            }
+            0xaa => {
+                let pad=(4-((pc+1)%4))%4; let base=pc+1+pad;
+                if base+12>code.len(){complete=false;break;}
+                let low=i32::from_be_bytes(code[base+4..base+8].try_into().unwrap()) as i64;
+                let high=i32::from_be_bytes(code[base+8..base+12].try_into().unwrap()) as i64;
+                let n=high-low+1;
+                if n<0 || n>65536 {complete=false;break;}
+                switch_count+=1; branch_count+=1;
+                let default=i32::from_be_bytes(code[base..base+4].try_into().unwrap()) as i64;
+                let mut offsets=vec![default];
+                let table=base+12;
+                for k in 0..n as usize {
+                    let at=table+k*4;
+                    if at+4>code.len(){complete=false;break;}
+                    offsets.push(i32::from_be_bytes(code[at..at+4].try_into().unwrap()) as i64);
+                }
+                if !complete {break;}
+                for off in offsets {
+                    let target=pc as i64+off;
+                    if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
+                    else {leaders.insert(target as usize);}
+                }
+                if pc+1+pad+12+(n as usize)*4 < code.len(){leaders.insert(pc+1+pad+12+(n as usize)*4);}
+                1+pad+12+(n as usize)*4
+            }
+            0xab => {
+                let pad=(4-((pc+1)%4))%4; let base=pc+1+pad;
+                if base+8>code.len(){complete=false;break;}
+                let pairs=i32::from_be_bytes(code[base+4..base+8].try_into().unwrap());
+                if pairs<0 || pairs>65536 {complete=false;break;}
+                switch_count+=1; branch_count+=1;
+                let default=i32::from_be_bytes(code[base..base+4].try_into().unwrap()) as i64;
+                let mut offsets=vec![default];
+                for k in 0..pairs as usize {
+                    let at=base+8+k*8+4;
+                    if at+4>code.len(){complete=false;break;}
+                    offsets.push(i32::from_be_bytes(code[at..at+4].try_into().unwrap()) as i64);
+                }
+                if !complete {break;}
+                for off in offsets {
+                    let target=pc as i64+off;
+                    if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
+                    else {leaders.insert(target as usize);}
+                }
+                let total=1+pad+8+(pairs as usize)*8;
+                if pc+total<code.len(){leaders.insert(pc+total);}
+                total
+            }
+            _ => 1,
+        };
+        if len==0 || pc.saturating_add(len)>code.len(){complete=false;break;}
+        let is_short_branch=(0x99..=0xa8).contains(&op)||op==0xc6||op==0xc7;
+        let is_wide_branch=op==0xc8||op==0xc9;
+        if is_short_branch || is_wide_branch {
+            branch_count+=1;
+            if (0x99..=0xa6).contains(&op)||op==0xc6||op==0xc7 {conditional_branch_count+=1;}
+            let offset=if is_wide_branch {
+                i32::from_be_bytes(code[pc+1..pc+5].try_into().unwrap()) as i64
+            } else {
+                i16::from_be_bytes([code[pc+1],code[pc+2]]) as i64
+            };
+            let target=pc as i64+offset;
+            if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
+            else {leaders.insert(target as usize);}
+            if conditional_branch_count>0 && pc+len<code.len(){leaders.insert(pc+len);}
+            if (op==0xa7||op==0xa8||op==0xc8||op==0xc9) && pc+len<code.len(){leaders.insert(pc+len);}
+        } else if matches!(op,0xac..=0xb1|0xbf) {
+            if pc+len<code.len(){leaders.insert(pc+len);}
+        }
+        pc+=len;
+        instruction_count+=1;
+    }
+    if pc!=code.len(){complete=false;}
+    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,
+        conditional_branch_count,switch_count,invalid_branch_targets,complete}
 }
 
 fn scan_code_invocations(code:&[u8],pool:&[CpItem])->Vec<ClassMethodReference>{
@@ -1556,6 +1669,7 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
         let mut method_signature = None;
         let mut declared_exceptions = Vec::new();
         let mut invocations = Vec::new();
+        let mut control_flow = None;
         for _ in 0..attribute_count {
             let attribute_name = cp_utf8(&pool, class_u16(bytes, &mut pos)?)?;
             let length_bytes = bytes.get(pos..pos.checked_add(4).ok_or("Method attribute offset overflow")?)
@@ -1571,7 +1685,9 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
                     let code_start = pos + 8;
                     let code_end = code_start.checked_add(code_length).ok_or("Code length overflow")?;
                     if code_end > end { return Err("Code bytecode exceeds Code attribute".to_owned()); }
-                    invocations = scan_code_invocations(&bytes[code_start..code_end], &pool);
+                    let code = &bytes[code_start..code_end];
+                    invocations = scan_code_invocations(code, &pool);
+                    control_flow = Some(analyze_jvm_control_flow(code));
                 }
             }
             if attribute_name == "Signature" && attribute_length == 2 {
@@ -1599,6 +1715,7 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
             signature: method_signature,
             declared_exceptions,
             invocations,
+            control_flow,
         });
     }
     let class_attribute_count = class_u16(bytes, &mut pos)?;
@@ -1878,6 +1995,26 @@ mod tests {
         let parsed=inspect_class_structure(&bytes).unwrap();
         assert_eq!(parsed.class_name,"bebebe/internal/MissingClassSentinel");
         assert_eq!(parsed.super_name.as_deref(),Some("java/lang/Object"));
+    }
+
+    #[test]
+    fn builds_bounded_jvm_basic_blocks_for_conditional_and_goto_branches() {
+        // iconst_0; ifeq +4; return; goto +3; return; return
+        let code = [0x03, 0x99, 0x00, 0x04, 0xb1, 0xa7, 0x00, 0x03, 0xb1, 0xb1];
+        let cfg = analyze_jvm_control_flow(&code);
+        assert!(cfg.complete);
+        assert_eq!(cfg.instruction_count, 6);
+        assert_eq!(cfg.branch_count, 2);
+        assert_eq!(cfg.conditional_branch_count, 1);
+        assert_eq!(cfg.basic_block_count, 4);
+        assert_eq!(cfg.invalid_branch_targets, 0);
+    }
+
+    #[test]
+    fn flags_invalid_jvm_branch_targets_without_panicking() {
+        let cfg = analyze_jvm_control_flow(&[0xa7, 0x7f, 0xff]);
+        assert!(cfg.complete);
+        assert_eq!(cfg.invalid_branch_targets, 1);
     }
 
     #[test]
