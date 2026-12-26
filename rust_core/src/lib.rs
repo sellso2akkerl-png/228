@@ -2203,7 +2203,7 @@ mod tests {
         assert_eq!(valid.stack_underflow_count, 0);
 
         let invalid = analyze_jvm_control_flow(&[0x57, 0xb1]);
-        assert!(invalid.stack_analysis_complete);
+        assert!(!invalid.stack_analysis_complete);
         assert_eq!(invalid.stack_underflow_count, 1);
 
         // Both conditional successors reach returns with the same stack height.
