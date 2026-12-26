@@ -1481,6 +1481,31 @@ fn method_descriptor_stack_effect(descriptor: &str, has_receiver: bool) -> Optio
     Some((pop, push))
 }
 
+fn invocation_instruction_stack_effect(
+    op: u8, code: &[u8], pc: usize, pool: &[CpItem]
+) -> Option<(usize, usize, usize)> {
+    let len = match op { 0xb9 | 0xba => 5, 0xb6..=0xb8 => 3, _ => return None };
+    let operands = code.get(pc..pc.checked_add(len)?)?;
+    let index = u16::from_be_bytes([operands[1], operands[2]]);
+    let entry = pool.get(index as usize)?;
+    let valid_kind = match (op, entry) {
+        (0xb6, CpItem::Ref(10, _, _)) => true,
+        (0xb7 | 0xb8, CpItem::Ref(tag, _, _)) => *tag == 10 || *tag == 11,
+        (0xb9, CpItem::Ref(11, _, _)) => true,
+        (0xba, CpItem::InvokeDynamic(_)) => true,
+        _ => false,
+    };
+    if !valid_kind { return None; }
+    let reference = resolve_invocation(pool, index)?;
+    let has_receiver = matches!(op, 0xb6 | 0xb7 | 0xb9);
+    let (pop, push) = method_descriptor_stack_effect(&reference.descriptor, has_receiver)?;
+    if op == 0xb9 {
+        if operands[3] as usize != pop || operands[3] == 0 || operands[4] != 0 { return None; }
+    }
+    if op == 0xba && (operands[3] != 0 || operands[4] != 0) { return None; }
+    Some((len, pop, push))
+}
+
 /// Bounded structural CFG pass: identifies instruction boundaries and basic-block leaders.
 /// It models structural exception-handler edges but does not evaluate stack types or semantic reachability.
 pub fn analyze_jvm_control_flow(code: &[u8]) -> JvmControlFlowSummary {
@@ -1711,11 +1736,8 @@ fn analyze_linear_jvm_stack_height(code: &[u8], exception_ranges: &[(usize, usiz
             0xac | 0xae | 0xb0 => Insn { len:1,pop:1,push:0,branch:3 },
             0xb6..=0xb9 | 0xba => {
                 let Some(pool) = pool else { return (0,0,false); };
-                let cp_index = u16::from_be_bytes([*code.get(pc+1).unwrap_or(&0), *code.get(pc+2).unwrap_or(&0)]);
-                let Some(reference) = resolve_invocation(pool, cp_index) else { return (0,0,false); };
-                let has_receiver = matches!(op, 0xb6 | 0xb7 | 0xb9);
-                let Some((pop,push)) = method_descriptor_stack_effect(&reference.descriptor, has_receiver) else { return (0,0,false); };
-                Insn { len: if op == 0xba {5} else if op == 0xb9 {5} else {3}, pop, push, branch:0 }
+                let Some((len,pop,push)) = invocation_instruction_stack_effect(op,code,pc,pool) else { return (0,0,false); };
+                Insn { len, pop, push, branch:0 }
             }
             0xad | 0xaf | 0xa8 | 0xa9 | 0xb2..=0xb5 | 0xbb..=0xc5 | 0xc9 => return (0,0,false),
             0x16 | 0x18 | 0x1e..=0x21 | 0x26..=0x29 | 0x2f | 0x31 | 0x37 | 0x39 | 0x3f..=0x42 | 0x47..=0x4a | 0x50 | 0x52 => return (0,0,false),
@@ -2479,6 +2501,34 @@ mod tests {
         // Without a constant pool, invocation stack effects remain unknown.
         let unresolved=analyze_jvm_control_flow(&[0x01,0xb8,0x00,0x01,0xb1]);
         assert!(!unresolved.stack_analysis_complete);
+
+        let interface_pool=vec![
+            CpItem::Empty,
+            CpItem::Ref(11,2,3),
+            CpItem::Class(4),
+            CpItem::NameAndType(5,6),
+            CpItem::Utf8("sample/Target".to_owned()),
+            CpItem::Utf8("run".to_owned()),
+            CpItem::Utf8("(I)V".to_owned())
+        ];
+        // aconst_null; iconst_1; invokeinterface #1, count=2, zero=0; return
+        let interface_call=analyze_jvm_control_flow_with_pool(&[0x01,0x04,0xb9,0x00,0x01,0x02,0x00,0xb1],&[],Some(&interface_pool));
+        assert!(interface_call.stack_analysis_complete);
+        assert_eq!(interface_call.max_stack_height,2);
+
+        let dynamic_pool=vec![
+            CpItem::Empty,
+            CpItem::InvokeDynamic(2),
+            CpItem::NameAndType(3,4),
+            CpItem::Utf8("bootstrapCall".to_owned()),
+            CpItem::Utf8("()V".to_owned())
+        ];
+        // invokedynamic #1 with the two required zero bytes; return
+        let dynamic_call=analyze_jvm_control_flow_with_pool(&[0xba,0x00,0x01,0x00,0x00,0xb1],&[],Some(&dynamic_pool));
+        assert!(dynamic_call.stack_analysis_complete);
+
+        let malformed_dynamic=analyze_jvm_control_flow_with_pool(&[0xba,0x00,0x01,0x01,0x00,0xb1],&[],Some(&dynamic_pool));
+        assert!(!malformed_dynamic.stack_analysis_complete);
     }
 
     #[test]
