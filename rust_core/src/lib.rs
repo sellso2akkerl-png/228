@@ -2691,8 +2691,21 @@ fn decode_dotnet_il_prefix(image: &[u8], sections: &[PeSection], method_rva: u32
         let op = code[pc]; pc += 1;
         let (name, operand) = if op == 0xFE {
             let second = *code.get(pc)?; pc += 1;
-            let name = match second { 0x01=>"ceq",0x02=>"cgt",0x03=>"cgt.un",0x04=>"clt",0x05=>"clt.un",0x0F=>"localloc",0x11=>"endfinally",0x14=>"tail.",0x16=>"constrained.",0x1A=>"rethrow",0x1E=>"readonly.",_=>break };
-            (name, 0usize)
+            let name = match second {
+                0x00=>"arglist",0x01=>"ceq",0x02=>"cgt",0x03=>"cgt.un",0x04=>"clt",0x05=>"clt.un",
+                0x06=>"ldftn",0x07=>"ldvirtftn",0x09=>"ldarg",0x0A=>"ldarga",0x0B=>"starg",
+                0x0C=>"ldloc",0x0D=>"ldloca",0x0E=>"stloc",0x0F=>"localloc",0x11=>"endfilter",
+                0x12=>"unaligned.",0x13=>"volatile.",0x14=>"tail.",0x15=>"initobj",0x16=>"constrained.",
+                0x17=>"cpblk",0x18=>"initblk",0x19=>"no.",0x1A=>"rethrow",0x1C=>"sizeof",
+                0x1D=>"refanytype",0x1E=>"readonly.",_=>break
+            };
+            let operand = match second {
+                0x06|0x07|0x15|0x16|0x1C=>4usize,
+                0x09..=0x0E=>2usize,
+                0x12|0x19=>1usize,
+                _=>0usize
+            };
+            (name, operand)
         } else {
             let name = match op {
                 0x00=>"nop",0x01=>"break",0x02=>"ldarg.0",0x03=>"ldarg.1",0x04=>"ldarg.2",0x05=>"ldarg.3",
