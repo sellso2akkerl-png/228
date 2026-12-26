@@ -417,7 +417,7 @@ pub fn scan_class_directory_protection(root: &Path) -> Result<ProtectionScanRepo
         }).collect(),
         limitations: vec![
             "Protection indicators are heuristic matches against CLASS constant-pool UTF-8 strings; they are not proof that a feature is active.".to_owned(),
-            "A separate JVM bytecode pass records direct invoke instructions and method links, but does not yet build control-flow graphs or prove reachability.".to_owned(),
+            "JVM bytecode analysis records direct calls, bounded control-flow structure and partial stack-height dataflow; it does not prove runtime reachability.".to_owned(),
             "Reflection targets, invokedynamic bootstrap handles, runtime-generated code and indirect dispatch are not fully resolved.".to_owned(),
             "DEX bytecode, native machine code, runtime state and remote components are outside this report.".to_owned(),
             "No matching string or invocation does not prove that a protection feature is absent.".to_owned(),
@@ -467,7 +467,7 @@ pub fn scan_class_directory_protection(root: &Path) -> Result<ProtectionScanRepo
     });
     let mut output = Vec::new();
     write_protection_report(&report, &mut output)?;
-    output.extend_from_slice(format!("\\nShort/ambiguous CLASS filenames: {}\\n", obfuscated_names).as_bytes());
+    output.extend_from_slice(format!("\nShort/ambiguous CLASS filenames: {}\n", obfuscated_names).as_bytes());
     fs::write(root.join("protection_rust_report.txt"), output).map_err(|e| e.to_string())?;
     Ok(report)
 }
@@ -2369,6 +2369,8 @@ mod tests {
         assert!(!output.contains("\\nJVM STACK-HEIGHT CHECK"));
         assert!(output.contains("Консервативных exception edges: 0"));
         assert!(output.contains("heuristic only"));
+        assert!(output.contains("\nJVM STACK-HEIGHT CHECK"));
+        assert!(!output.contains("\\nJVM STACK-HEIGHT CHECK"));
     }
 
     #[test]
@@ -3017,7 +3019,7 @@ pub fn write_protection_report(report: &ProtectionScanReport, mut output: impl W
     writeln!(output, "CLASS files parsed: {}", report.classes_scanned).map_err(|e| e.to_string())?;
     writeln!(output, "CLASS parse errors: {}", report.classes_with_parse_errors).map_err(|e| e.to_string())?;
     for indicator in &report.indicators {
-        writeln!(output, "\\n[{}] matching classes: {}", indicator.category, indicator.matching_classes)
+        writeln!(output, "\n[{}] matching classes: {}", indicator.category, indicator.matching_classes)
             .map_err(|e| e.to_string())?;
         if indicator.matched_strings.is_empty() {
             writeln!(output, "  no constant-pool text indicators found").map_err(|e| e.to_string())?;
@@ -3027,7 +3029,7 @@ pub fn write_protection_report(report: &ProtectionScanReport, mut output: impl W
             }
         }
     }
-    writeln!(output, "\\nLimitations:").map_err(|e| e.to_string())?;
+    writeln!(output, "\nLimitations:").map_err(|e| e.to_string())?;
     for note in &report.limitations {
         writeln!(output, "- {}", note).map_err(|e| e.to_string())?;
     }
