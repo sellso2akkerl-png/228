@@ -2206,8 +2206,14 @@ mod tests {
         assert!(invalid.stack_analysis_complete);
         assert_eq!(invalid.stack_underflow_count, 1);
 
-        let branched = analyze_jvm_control_flow(&[0x03, 0x99, 0x00, 0x04, 0xb1]);
-        assert!(!branched.stack_analysis_complete);
+        // Both conditional successors reach returns with the same stack height.
+        let branched = analyze_jvm_control_flow(&[0x03, 0x99, 0x00, 0x04, 0x00, 0xb1, 0xb1]);
+        assert!(branched.stack_analysis_complete);
+        assert_eq!(branched.stack_underflow_count, 0);
+
+        // The two paths reach the same return with different stack heights.
+        let merge_conflict = analyze_jvm_control_flow(&[0x03, 0x99, 0x00, 0x07, 0x04, 0xa7, 0x00, 0x03, 0xb1]);
+        assert!(!merge_conflict.stack_analysis_complete);
         let category_two = analyze_jvm_control_flow(&[0x09, 0x58, 0xb1]);
         assert!(!category_two.stack_analysis_complete);
 
