@@ -2112,7 +2112,7 @@ mod tests {
         assert_eq!(cfg.exception_edge_count,1);
         assert_eq!(cfg.basic_block_count,3);
 
-        let invalid=analyze_jvm_control_flow_with_exceptions(&code,&[(1,3,3)]);
+        let invalid=analyze_jvm_control_flow_with_exceptions(&[0x10,0x01,0x00,0xb1],&[(1,3,3)]);
         assert_eq!(invalid.valid_exception_handlers,0);
         assert_eq!(invalid.invalid_exception_ranges,1);
         assert_eq!(invalid.exception_edge_count,0);
