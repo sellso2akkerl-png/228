@@ -1582,7 +1582,12 @@ class MainActivity : Activity() {
                 override fun afterTextChanged(s: android.text.Editable?) = Unit
             })
             val dialog = AlertDialog.Builder(this).setTitle(relative.substringAfterLast('/')).setView(content).setPositiveButton("Готово", null).create()
-            val initial = engineDirs.firstOrNull { it.first == "BEST" && it.second.isDirectory } ?: engineDirs.firstOrNull { it.first == "CFR" && it.second.isDirectory }
+            // Prefer the best available decompilation for this exact class, not merely
+            // the existence of the engine output directory. A partially populated BEST
+            // directory must not hide a valid CFR/Vineflower/Procyon result.
+            val initial = engineDirs.firstOrNull { (_, dir) ->
+                dir.isDirectory && File(dir, relative).isFile
+            } ?: engineDirs.firstOrNull { it.second.isDirectory }
             if (initial != null) render(initial.first, initial.second)
             dialog.show()
         } catch (e: Exception) { showResult("Не удалось открыть файл: ${e.message}") }
