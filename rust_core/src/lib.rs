@@ -4337,9 +4337,9 @@ pub extern "system" fn Java_com_bebebe_x_RustBridge_nativeAnalyzeModuleInventory
 
 pub fn write_combined_protection_report(root:&Path,report:&ProtectionScanReport,graph:&ClassGraphSummary)->Result<(),String>{
     let mut summary=format!(
-        "СТАТИЧЕСКИЙ АНАЛИЗ ЗАЩИТЫ · RUST CORE\n\nCLASS разобрано: {}\nОшибок разбора: {}\nПовторяющихся имён JVM-классов: {}\nМетодов: {}\nПрямых вызовов: {}\nВнутренних связей методов: {}\nВнешних/неразрешённых ссылок: {}\nКандидатов точек входа по имени: {}\nИндекс методов ограничен 200 000: {}\n\nИНДИКАТОРЫ (эвристика по строкам constant pool)\n",
+        "СТАТИЧЕСКИЙ АНАЛИЗ ЗАЩИТЫ · RUST CORE\n\nCLASS разобрано: {}\nОшибок разбора: {}\nПовторяющихся имён JVM-классов: {}\nМетодов: {}\nВсех invocation sites: {}\nDirect invocation sites: {}\nInvokedynamic sites: {}\nВнутренних связей методов: {}\nВнешних/неразрешённых ссылок: {}\nКандидатов точек входа по имени: {}\nИндекс методов ограничен 200 000: {}\n\nИНДИКАТОРЫ (эвристика по строкам constant pool)\n",
         report.classes_scanned,report.classes_with_parse_errors,graph.duplicate_class_names,graph.methods,graph.invocation_sites,
-        graph.internal_method_links,graph.unresolved_method_links,graph.entry_point_candidates,graph.method_index_truncated
+        graph.direct_invocation_sites,graph.invokedynamic_sites,graph.internal_method_links,graph.unresolved_method_links,graph.entry_point_candidates,graph.method_index_truncated
     );
     for indicator in &report.indicators{
         summary.push_str(&format!("{}: {} классов\n",indicator.category,indicator.matching_classes));
