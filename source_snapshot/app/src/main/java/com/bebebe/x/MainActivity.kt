@@ -1432,8 +1432,25 @@ class MainActivity : Activity() {
 
             }
             methodBar.addView(methodButton, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)
-            ))
+                0, dp(38), 1f
+            ).apply { marginEnd = dp(6) })
+            val copyButton = Button(this).apply {
+                text = "КОПИРОВАТЬ"
+                textSize = 10f
+                isAllCaps = false
+                setTextColor(Color.rgb(205, 235, 190))
+                background = rounded(intArrayOf(Color.rgb(39, 55, 39), Color.rgb(27, 38, 29)), dp(6).toFloat())
+                setOnClickListener {
+                    if (activeCode.isBlank()) {
+                        showResult("Нет загруженного исходника для копирования.")
+                    } else {
+                        val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Java source · $activeEngine", activeCode))
+                        android.widget.Toast.makeText(this@MainActivity, "Исходник скопирован", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            methodBar.addView(copyButton, LinearLayout.LayoutParams(0, dp(38), 1f))
             content.addView(methodBar, matchWrap())
             val search = EditText(this).apply { hint = "Найти в этом файле"; setSingleLine(true); textSize = 13f; setTextColor(Color.WHITE); setHintTextColor(muted); setPadding(dp(10), dp(8), dp(10), dp(8)); background = rounded(intArrayOf(panel, panel), dp(6).toFloat()) }
             content.addView(search, matchWrap())
