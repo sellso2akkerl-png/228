@@ -793,7 +793,7 @@ fn java_delimiter_imbalance(source:&str)->usize{
                 if b==b'/' && i+1<bytes.len() && bytes[i+1]==b'*' {state=4;i+=2;continue;}
                 if b==b'"' && i+2<bytes.len() && bytes[i+1]==b'"' && bytes[i+2]==b'"' {state=5;i+=3;continue;}
                 if b==b'"' {state=1;escaped=false;}
-                else if b==b'\\'' {state=2;escaped=false;}
+                else if b==b'\'' {state=2;escaped=false;}
                 else if matches!(b,b'{'|b'('|b'['){stack.push(b);}
                 else if matches!(b,b'}'|b')'|b']'){
                     let expected=match b{b'}'=>b'{',b')'=>b'(',_=>b'['};
@@ -803,7 +803,7 @@ fn java_delimiter_imbalance(source:&str)->usize{
             1|2=>{
                 if escaped{escaped=false;}
                 else if b==b'\\'{escaped=true;}
-                else if (state==1 && b==b'"') || (state==2 && b==b'\\''){state=0;}
+                else if (state==1 && b==b'"') || (state==2 && b==b'\''){state=0;}
             }
             3=>{if b==b'\\n'{state=0;}}
             4=>{if b==b'*' && i+1<bytes.len() && bytes[i+1]==b'/'{state=0;i+=2;continue;}}
