@@ -778,6 +778,43 @@ pub fn create_recovered_project(root:&Path)->Result<serde_json::Value,String>{
 
 
 
+fn java_delimiter_imbalance(source:&str)->usize{
+    let bytes=source.as_bytes();
+    let mut stack=Vec::<u8>::new();
+    let mut state=0u8; // code, string, char, line comment, block comment, text block
+    let mut escaped=false;
+    let mut imbalance=0usize;
+    let mut i=0usize;
+    while i<bytes.len(){
+        let b=bytes[i];
+        match state{
+            0=>{
+                if b==b'/' && i+1<bytes.len() && bytes[i+1]==b'/' {state=3;i+=2;continue;}
+                if b==b'/' && i+1<bytes.len() && bytes[i+1]==b'*' {state=4;i+=2;continue;}
+                if b==b'"' && i+2<bytes.len() && bytes[i+1]==b'"' && bytes[i+2]==b'"' {state=5;i+=3;continue;}
+                if b==b'"' {state=1;escaped=false;}
+                else if b==b'\\'' {state=2;escaped=false;}
+                else if matches!(b,b'{'|b'('|b'['){stack.push(b);}
+                else if matches!(b,b'}'|b')'|b']'){
+                    let expected=match b{b'}'=>b'{',b')'=>b'(',_=>b'['};
+                    if stack.pop()!=Some(expected){imbalance=imbalance.saturating_add(1);}
+                }
+            }
+            1|2=>{
+                if escaped{escaped=false;}
+                else if b==b'\\'{escaped=true;}
+                else if (state==1 && b==b'"') || (state==2 && b==b'\\''){state=0;}
+            }
+            3=>{if b==b'\\n'{state=0;}}
+            4=>{if b==b'*' && i+1<bytes.len() && bytes[i+1]==b'/'{state=0;i+=2;continue;}}
+            5=>{if b==b'"' && i+2<bytes.len() && bytes[i+1]==b'"' && bytes[i+2]==b'"'{state=0;i+=3;continue;}}
+            _=>{}
+        }
+        i+=1;
+    }
+    imbalance.saturating_add(stack.len()).saturating_add(usize::from(matches!(state,1|2|4|5)))
+}
+
 fn decompiler_quality_score(path:&Path)->Result<i64,String>{
     if fs::metadata(path).map_err(|e|e.to_string())?.len()>5*1024*1024{return Err("Java source exceeds 5 MiB scoring limit".to_owned());}
     let source=fs::read_to_string(path).map_err(|e|e.to_string())?;
@@ -794,12 +831,11 @@ fn decompiler_quality_score(path:&Path)->Result<i64,String>{
     }
     // A very large but structurally truncated file must not beat a smaller,
     // complete result merely because the old score rewarded source length.
-    let open_braces=source.bytes().filter(|byte|*byte==b'{').count() as i64;
-    let close_braces=source.bytes().filter(|byte|*byte==b'}').count() as i64;
-    let brace_penalty=(open_braces-close_braces).abs().min(100) * 10_000;
+    // Ignore delimiters inside Java strings, chars, comments and text blocks.
+    let delimiter_penalty=(java_delimiter_imbalance(&source).min(100) as i64)*10_000;
     let missing_type_penalty=if type_count==0{10_000}else{0};
     Ok(non_empty+(source.len() as i64/80).min(2000)+type_count*25
-        -warnings*10_000-brace_penalty-missing_type_penalty)
+        -warnings*10_000-delimiter_penalty-missing_type_penalty)
 }
 
 pub fn compare_decompiler_outputs(root:&Path)->Result<serde_json::Value,String>{
@@ -2394,6 +2430,14 @@ mod tests {
         assert!(root.path().join("recovered_project/app/src/main/assets/icon.png").is_file());
         assert!(root.path().join("recovered_project/recovered_payload/res/values/strings.xml").is_file());
         assert!(root.path().join("recovery_report.txt").is_file());
+    }
+
+    #[test]
+    fn java_delimiter_scoring_ignores_literals_and_comments(){
+        assert_eq!(super::java_delimiter_imbalance(r#"class Demo { String s = "} ) ]"; /* { [ */ void run(){ char c='}'; } }"#),0);
+        assert_eq!(super::java_delimiter_imbalance("class Demo { void run() {"),2);
+        assert_eq!(super::java_delimiter_imbalance("class Demo { String s = \"unterminated"),2);
+        assert_eq!(super::java_delimiter_imbalance("class Demo { String text = \"\"\" { ] \"\"\"; }"),0);
     }
 
     #[test]
