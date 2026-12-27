@@ -207,7 +207,8 @@ class MainActivity : Activity() {
         }
         modeCard.addView(modeChoices)
         content.addView(modeCard, matchWrap().apply { bottomMargin = dp(8) })
-        content.addView(sectionTitle("ИНСТРУМЕНТЫ"))
+        content.addView(sectionTitle("01 / WORKSPACE"))
+        content.addView(sectionTitle("ИМПОРТ И ИЗВЛЕЧЕНИЕ"))
 
         addButton(content, "Выбрать APK / JAR / ZIP") {
             pickArchive(PICK_FILE)
@@ -233,6 +234,8 @@ class MainActivity : Activity() {
             createCfrMonitorExport()
         }
 
+        content.addView(sectionTitle("НАВИГАЦИЯ ПО РЕЗУЛЬТАТАМ"))
+
         addButton(content, "Просмотр файлов") {
             showFiles()
         }
@@ -256,6 +259,8 @@ class MainActivity : Activity() {
         addButton(content, "Расширенная статистика") {
             showStatistics()
         }
+
+        content.addView(sectionTitle("АНАЛИЗ И ДИАГНОСТИКА"))
 
         addButton(content, "Проверить Rust-ядро") {
             try {
@@ -281,6 +286,7 @@ class MainActivity : Activity() {
             pickArchive(PICK_FIRST)
         }
 
+        content.addView(sectionTitle("02 / OUTPUT & REPORTS"))
         content.addView(sectionTitle("РЕЗУЛЬТАТЫ И ЭКСПОРТ"))
         exportButton = Button(this).apply {
             text = "Экспортировать ZIP"
@@ -301,6 +307,7 @@ class MainActivity : Activity() {
         }
         content.addView(status, matchWrap())
 
+        content.addView(sectionTitle("03 / CODE SEARCH"))
         content.addView(sectionTitle("ПОИСК ПО ФАЙЛАМ"))
         searchInput = EditText(this).apply {
             hint = "Введите текст для поиска"
@@ -308,8 +315,15 @@ class MainActivity : Activity() {
             setHintTextColor(muted)
             textSize = 14f
             setSingleLine(true)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             setPadding(dp(14), dp(11), dp(14), dp(11))
             background = rounded(intArrayOf(panel, panel), dp(13).toFloat())
+        }
+        searchInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                searchFiles()
+                true
+            } else false
         }
         content.addView(searchInput, matchWrap())
 
@@ -415,10 +429,14 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(15), dp(11), dp(15), dp(11))
             background = rounded(
-                intArrayOf(Color.rgb(23, 28, 27)),
-                dp(7).toFloat()
+                if (title.contains("Выбрать APK")) {
+                    intArrayOf(Color.rgb(198, 239, 112), Color.rgb(157, 211, 91))
+                } else {
+                    intArrayOf(Color.rgb(23, 28, 27), Color.rgb(23, 28, 27))
+                },
+                dp(if (title.contains("Выбрать APK")) 9 else 7).toFloat()
             )
-            elevation = dp(2).toFloat()
+            elevation = if (title.contains("Выбрать APK")) dp(3).toFloat() else dp(1).toFloat()
             isClickable = true
             isFocusable = true
             setOnClickListener { action() }
@@ -427,18 +445,18 @@ class MainActivity : Activity() {
             text = glyph
             textSize = 18f
             gravity = Gravity.CENTER
-            setTextColor(if (title.contains("Выбрать")) cyan else Color.rgb(176, 190, 177))
+            setTextColor(if (title.contains("Выбрать")) Color.rgb(10, 12, 12) else Color.rgb(176, 190, 177))
             background = rounded(
                 intArrayOf(Color.rgb(39, 48, 39)),
                 dp(6).toFloat()
             )
         }
         button.addView(icon, LinearLayout.LayoutParams(dp(42), dp(42)))
-        val caption = label(title, 14f, Color.rgb(230, 237, 226), true).apply {
+        val caption = label(title, 14f, if (title.contains("Выбрать APK")) Color.rgb(10, 12, 12) else Color.rgb(230, 237, 226), true).apply {
             setPadding(dp(13), 0, dp(4), 0)
         }
         button.addView(caption, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val arrow = label("›", 25f, muted, false)
+        val arrow = label("›", 25f, if (title.contains("Выбрать APK")) Color.rgb(10, 12, 12) else muted, false)
         button.addView(arrow)
         parent.addView(button, matchWrap().apply { bottomMargin = dp(4) })
     }
