@@ -1332,59 +1332,113 @@ class MainActivity : Activity() {
 
     private fun showJavaFiles() {
         val root = resultDir
-        if (root == null || !root.isDirectory) {
-            showResult("Сначала обработай архив.")
-            return
-        }
+        if (root == null || !root.isDirectory) { showResult("Сначала обработай архив."); return }
         Thread {
             try {
-                val javaFiles = filesUnder(root, "java")
-                if (javaFiles.isEmpty()) {
-                    showResult("Java-файлы пока не найдены.")
-                    return@Thread
-                }
-                val names = javaFiles.take(200).map { it.relativeTo(root).path }
+                val javaFiles = filesUnder(root, "java").sortedBy { it.relativeTo(root).path.lowercase() }
+                if (javaFiles.isEmpty()) { showResult("Java-файлы пока не найдены."); return@Thread }
                 runOnUiThread {
-                    AlertDialog.Builder(this)
-                        .setTitle("Java-файлы: ${javaFiles.size}")
-                        .setItems(names.toTypedArray()) { _, which -> showJavaCode(javaFiles[which]) }
-                        .setNegativeButton("Закрыть", null)
-                        .show()
+                    val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(12), dp(18), dp(8)) }
+                    val filter = EditText(this).apply {
+                        hint = "Фильтр по имени класса или пакету"; setSingleLine(true); textSize = 14f
+                        setTextColor(Color.WHITE); setHintTextColor(muted); setPadding(dp(12), dp(10), dp(12), dp(10))
+                        background = rounded(intArrayOf(this@MainActivity.panel, this@MainActivity.panel), dp(7).toFloat())
+                    }
+                    panel.addView(filter, matchWrap())
+                    val counter = label("@@{javaFiles.size} Java-файлов", 11f, muted)
+                    panel.addView(counter)
+                    val list = ListView(this).apply {
+                        divider = android.graphics.drawable.ColorDrawable(Color.rgb(42, 49, 44))
+                        dividerHeight = dp(1); isFastScrollEnabled = true
+                    }
+                    val adapter = android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1,
+                        javaFiles.map { it.relativeTo(root).path })
+                    list.adapter = adapter
+                    panel.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(440)))
+                    val dialog = AlertDialog.Builder(this).setTitle("CODE EXPLORER · @@{javaFiles.size}")
+                        .setView(panel).setNegativeButton("Закрыть", null).create()
+                    list.setOnItemClickListener { _, _, position, _ ->
+                        val relative = adapter.getItem(position) ?: return@setOnItemClickListener
+                        dialog.dismiss(); showJavaCode(File(root, relative))
+                    }
+                    filter.addTextChangedListener(object : android.text.TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                            val query = s?.toString()?.trim().orEmpty()
+                            adapter.clear()
+                            adapter.addAll(javaFiles.asSequence().map { it.relativeTo(root).path }
+                                .filter { it.contains(query, ignoreCase = true) }.take(500).toList())
+                            counter.text = "Показано: @@{adapter.count} · всего: @@{javaFiles.size}"
+                        }
+                        override fun afterTextChanged(s: android.text.Editable?) = Unit
+                    })
+                    dialog.show()
                 }
-            } catch (e: Throwable) {
-                showResult("Не удалось получить список Java-файлов из Rust: ${e.message}")
-            }
+            } catch (e: Throwable) { showResult("Не удалось получить список Java-файлов из Rust: @@{e.message}") }
         }.start()
+    }
+
+    private fun highlightJava(source: String, query: String = ""): CharSequence {
+        val styled = android.text.SpannableString(source)
+        fun paint(pattern: String, color: Int) {
+            val matcher = java.util.regex.Pattern.compile(pattern, java.util.regex.Pattern.MULTILINE).matcher(source)
+            while (matcher.find()) styled.setSpan(android.text.style.ForegroundColorSpan(color),
+                matcher.start(), matcher.end(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        paint("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Color.rgb(198, 239, 112))
+        paint("//[^\n]*|/\\*[\\s\\S]*?\\*/", Color.rgb(119, 145, 124))
+        paint("@[A-Za-z_][A-Za-z0-9_]*", Color.rgb(220, 174, 255))
+        paint("\\b(package|import|public|protected|private|static|final|abstract|class|interface|enum|record|extends|implements|new|return|throw|throws|try|catch|finally|if|else|switch|case|default|for|while|do|break|continue|this|super|void|boolean|byte|short|int|long|float|double|char|null|true|false|instanceof|synchronized|volatile|transient|native|strictfp)\\b", Color.rgb(115, 177, 255))
+        paint("\\b[0-9]+(?:\\.[0-9]+)?[fFdDlL]?\\b", Color.rgb(255, 190, 120))
+        if (query.isNotBlank()) {
+            var from = 0
+            while (from < source.length) {
+                val found = source.indexOf(query, from, ignoreCase = true)
+                if (found < 0) break
+                styled.setSpan(android.text.style.BackgroundColorSpan(Color.rgb(91, 82, 35)),
+                    found, found + query.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                from = found + query.length.coerceAtLeast(1)
+            }
+        }
+        return styled
     }
 
     private fun showJavaCode(file: File) {
         try {
             val code = RustBridge.nativeReadTextFile(file.absolutePath)
-            if (code.startsWith("[BEBEBE_RUST_READ_ERROR]")) {
-                error(code.removePrefix("[BEBEBE_RUST_READ_ERROR] "))
+            if (code.startsWith("[BEBEBE_RUST_READ_ERROR]")) error(code.removePrefix("[BEBEBE_RUST_READ_ERROR] "))
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8))
+                setBackgroundColor(Color.rgb(14, 18, 16))
             }
-
-            val view = TextView(this).apply {
-                text = code
-                textSize = 12f
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.rgb(20, 20, 30))
-                setPadding(16, 16, 16, 16)
-                typeface = android.graphics.Typeface.MONOSPACE
+            val search = EditText(this).apply {
+                hint = "Найти в этом файле"; setSingleLine(true); textSize = 13f
+                setTextColor(Color.WHITE); setHintTextColor(muted); setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = rounded(intArrayOf(panel, panel), dp(6).toFloat())
             }
-
-            val scroll = ScrollView(this)
-            scroll.addView(view)
-
-            AlertDialog.Builder(this)
-                .setTitle(file.name)
-                .setView(scroll)
-                .setPositiveButton("Закрыть", null)
-                .show()
-
-        } catch (e: Exception) {
-            showResult("Не удалось открыть файл: ${e.message}")
-        }
+            content.addView(search, matchWrap())
+            val meta = label("@@{code.lines().size} строк · @@{code.length} символов", 10f, muted)
+            content.addView(meta)
+            val codeView = TextView(this).apply {
+                text = highlightJava(code); textSize = 12f; setTextColor(Color.rgb(220, 229, 220))
+                setBackgroundColor(Color.rgb(14, 18, 16)); setPadding(dp(10), dp(12), dp(10), dp(18))
+                typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setLineSpacing(dp(2).toFloat(), 1f)
+            }
+            val scroll = ScrollView(this).apply { isFillViewport = false; addView(codeView) }
+            content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(470)))
+            search.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    val query = s?.toString().orEmpty()
+                    codeView.text = highlightJava(code, query)
+                    val matches = if (query.isBlank()) 0 else Regex(java.util.regex.Pattern.quote(query), RegexOption.IGNORE_CASE).findAll(code).count()
+                    meta.text = if (query.isBlank()) "@@{code.lines().size} строк · @@{code.length} символов"
+                        else "Совпадений: @@{matches} · @@{code.lines().size} строк"
+                }
+                override fun afterTextChanged(s: android.text.Editable?) = Unit
+            })
+            AlertDialog.Builder(this).setTitle(file.name).setView(content).setPositiveButton("Готово", null).show()
+        } catch (e: Exception) { showResult("Не удалось открыть файл: @@{e.message}") }
     }
 
     private fun searchFiles() {
