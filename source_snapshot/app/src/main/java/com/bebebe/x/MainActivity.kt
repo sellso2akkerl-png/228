@@ -1335,7 +1335,8 @@ class MainActivity : Activity() {
         if (root == null || !root.isDirectory) { showResult("Сначала обработай архив."); return }
         Thread {
             try {
-                val javaFiles = filesUnder(root, "java").sortedBy { it.relativeTo(root).path.lowercase() }
+                val preferredRoot = File(root, "decompiled_best").takeIf { it.isDirectory } ?: File(root, "decompiled").takeIf { it.isDirectory } ?: root
+                val javaFiles = filesUnder(preferredRoot, "java").sortedBy { it.relativeTo(preferredRoot).path.lowercase() }
                 if (javaFiles.isEmpty()) { showResult("Java-файлы пока не найдены."); return@Thread }
                 runOnUiThread {
                     val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(12), dp(18), dp(8)) }
@@ -1352,21 +1353,21 @@ class MainActivity : Activity() {
                         dividerHeight = dp(1); isFastScrollEnabled = true
                     }
                     val adapter = android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1,
-                        javaFiles.map { it.relativeTo(root).path })
+                        javaFiles.map { it.relativeTo(preferredRoot).path })
                     list.adapter = adapter
                     panel.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(440)))
                     val dialog = AlertDialog.Builder(this).setTitle("CODE EXPLORER · @@{javaFiles.size}")
                         .setView(panel).setNegativeButton("Закрыть", null).create()
                     list.setOnItemClickListener { _, _, position, _ ->
                         val relative = adapter.getItem(position) ?: return@setOnItemClickListener
-                        dialog.dismiss(); showJavaCode(File(root, relative))
+                        dialog.dismiss(); showJavaCode(File(preferredRoot, relative))
                     }
                     filter.addTextChangedListener(object : android.text.TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                             val query = s?.toString()?.trim().orEmpty()
                             adapter.clear()
-                            adapter.addAll(javaFiles.asSequence().map { it.relativeTo(root).path }
+                            adapter.addAll(javaFiles.asSequence().map { it.relativeTo(preferredRoot).path }
                                 .filter { it.contains(query, ignoreCase = true) }.take(500).toList())
                             counter.text = "Показано: @@{adapter.count} · всего: @@{javaFiles.size}"
                         }
@@ -1405,40 +1406,52 @@ class MainActivity : Activity() {
 
     private fun showJavaCode(file: File) {
         try {
-            val code = RustBridge.nativeReadTextFile(file.absolutePath)
-            if (code.startsWith("[BEBEBE_RUST_READ_ERROR]")) error(code.removePrefix("[BEBEBE_RUST_READ_ERROR] "))
-            val content = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8))
-                setBackgroundColor(Color.rgb(14, 18, 16))
-            }
-            val search = EditText(this).apply {
-                hint = "Найти в этом файле"; setSingleLine(true); textSize = 13f
-                setTextColor(Color.WHITE); setHintTextColor(muted); setPadding(dp(10), dp(8), dp(10), dp(8))
-                background = rounded(intArrayOf(panel, panel), dp(6).toFloat())
-            }
+            val root = resultDir ?: error("Нет каталога результатов")
+            val engineDirs = listOf(
+                "BEST" to File(root, "decompiled_best"),
+                "CFR" to File(root, "decompiled"),
+                "VINEFLOWER" to File(root, "decompiled_vineflower"),
+                "PROCYON" to File(root, "decompiled_procyon")
+            )
+            val sourceRoot = engineDirs.firstOrNull { file.absolutePath.startsWith(it.second.absolutePath + File.separator) }?.second ?: file.parentFile ?: root
+            val relative = file.relativeTo(sourceRoot).path
+            val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)); setBackgroundColor(Color.rgb(14, 18, 16)) }
+            val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            content.addView(tabs, matchWrap())
+            val search = EditText(this).apply { hint = "Найти в этом файле"; setSingleLine(true); textSize = 13f; setTextColor(Color.WHITE); setHintTextColor(muted); setPadding(dp(10), dp(8), dp(10), dp(8)); background = rounded(intArrayOf(panel, panel), dp(6).toFloat()) }
             content.addView(search, matchWrap())
-            val meta = label("@@{code.lines().size} строк · @@{code.length} символов", 10f, muted)
-            content.addView(meta)
-            val codeView = TextView(this).apply {
-                text = highlightJava(code); textSize = 12f; setTextColor(Color.rgb(220, 229, 220))
-                setBackgroundColor(Color.rgb(14, 18, 16)); setPadding(dp(10), dp(12), dp(10), dp(18))
-                typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setLineSpacing(dp(2).toFloat(), 1f)
-            }
+            val meta = label("", 10f, muted); content.addView(meta)
+            val codeView = TextView(this).apply { textSize = 12f; setTextColor(Color.rgb(220, 229, 220)); setBackgroundColor(Color.rgb(14, 18, 16)); setPadding(dp(10), dp(12), dp(10), dp(18)); typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setLineSpacing(dp(2).toFloat(), 1f) }
             val scroll = ScrollView(this).apply { isFillViewport = false; addView(codeView) }
-            content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(470)))
+            content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(440)))
+            var activeCode = ""
+            var activeEngine = ""
+            fun render(engine: String, engineRoot: File) {
+                val candidate = File(engineRoot, relative)
+                if (!candidate.isFile) { activeCode = ""; activeEngine = engine; codeView.text = "Для этого класса нет результата движка $engine."; meta.text = "Результат отсутствует"; return }
+                val loaded = RustBridge.nativeReadTextFile(candidate.absolutePath)
+                if (loaded.startsWith("[BEBEBE_RUST_READ_ERROR]")) { activeCode = ""; codeView.text = loaded.removePrefix("[BEBEBE_RUST_READ_ERROR] "); meta.text = "Ошибка чтения"; return }
+                activeCode = loaded; activeEngine = engine; codeView.text = highlightJava(activeCode, search.text.toString())
+                meta.text = "$engine · ${activeCode.lines().size} строк · ${activeCode.length} символов"
+            }
+            engineDirs.filter { it.second.isDirectory }.forEach { (engine, dir) ->
+                val tab = Button(this).apply { text = engine; textSize = 10f; isAllCaps = false; setTextColor(Color.rgb(220, 235, 220)); background = rounded(intArrayOf(Color.rgb(35, 46, 37), Color.rgb(27, 35, 29)), dp(6).toFloat()); setPadding(dp(5), 0, dp(5), 0); setOnClickListener { render(engine, dir) } }
+                tabs.addView(tab, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) })
+            }
             search.addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    val query = s?.toString().orEmpty()
-                    codeView.text = highlightJava(code, query)
-                    val matches = if (query.isBlank()) 0 else Regex(java.util.regex.Pattern.quote(query), RegexOption.IGNORE_CASE).findAll(code).count()
-                    meta.text = if (query.isBlank()) "@@{code.lines().size} строк · @@{code.length} символов"
-                        else "Совпадений: @@{matches} · @@{code.lines().size} строк"
+                    val query = s?.toString().orEmpty(); codeView.text = if (activeCode.isBlank()) codeView.text else highlightJava(activeCode, query)
+                    val matches = if (query.isBlank() || activeCode.isBlank()) 0 else Regex(java.util.regex.Pattern.quote(query), RegexOption.IGNORE_CASE).findAll(activeCode).count()
+                    meta.text = if (activeCode.isBlank()) "Результат отсутствует" else "$activeEngine · совпадений: $matches · ${activeCode.lines().size} строк"
                 }
                 override fun afterTextChanged(s: android.text.Editable?) = Unit
             })
-            AlertDialog.Builder(this).setTitle(file.name).setView(content).setPositiveButton("Готово", null).show()
-        } catch (e: Exception) { showResult("Не удалось открыть файл: @@{e.message}") }
+            val dialog = AlertDialog.Builder(this).setTitle(relative.substringAfterLast('/')).setView(content).setPositiveButton("Готово", null).create()
+            val initial = engineDirs.firstOrNull { it.first == "BEST" && it.second.isDirectory } ?: engineDirs.firstOrNull { it.first == "CFR" && it.second.isDirectory }
+            if (initial != null) render(initial.first, initial.second)
+            dialog.show()
+        } catch (e: Exception) { showResult("Не удалось открыть файл: ${e.message}") }
     }
 
     private fun searchFiles() {
