@@ -958,8 +958,8 @@ class MainActivity : Activity() {
                             } catch (classError: Exception) {
                                 errors++
                                 cfrDiagnostics.appendText(
-                                    "CLASS_ERROR: index=\${index + 1}; file=\${classFile.name}; " +
-                                        "\${classError.stackTraceToString()}\n"
+                                    "CLASS_ERROR: index=${index + 1}; file=${classFile.name}; " +
+                                        "${classError.stackTraceToString()}\n"
                                 )
                                 updateProgress(
                                     "CFR · ошибка класса",
@@ -1438,13 +1438,13 @@ class MainActivity : Activity() {
                         )
                         val methods = methodPattern.findAll(activeCode).map { found ->
                             val line = activeCode.substring(0, found.range.first).count { it == '\n' } + 1
-                            "\${found.groupValues[1]}()  ·  строка $line" to found.range.first
+                            "${found.groupValues[1]}()  ·  строка $line" to found.range.first
                         }.toList()
                         if (methods.isEmpty()) {
                             showResult("Не удалось распознать объявления методов в этом исходнике.")
                         } else {
                             AlertDialog.Builder(this@MainActivity)
-                                .setTitle("МЕТОДЫ · \${methods.size}")
+                                .setTitle("МЕТОДЫ · ${methods.size}")
                                 .setItems(methods.map { it.first }.toTypedArray()) { _, which ->
                                     val offset = methods[which].second
                                     scroll.post {
