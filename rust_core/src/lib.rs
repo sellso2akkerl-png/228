@@ -442,7 +442,6 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
                     summary.invokedynamic_sites+=1;
                 } else {
                     summary.direct_invocation_sites+=1;
-                    let key=format!("{}#{}{}",target.owner,target.name,target.descriptor);
                     if resolves_internal_method_reference(
                         &target.owner, &target.name, &target.descriptor,
                         &class_hierarchy, &methods_set, &duplicate_class_names,
@@ -452,11 +451,13 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
                         summary.unresolved_method_links+=1;
                     }
                 }
-                let family=classify_invocation_family(&target.owner,&target.name);
-                *summary.api_families.entry(family.to_owned()).or_insert(0)+=1;
-                if family!="other"{
-                    let bucket=api_lines.entry(family.to_owned()).or_default();
-                    if bucket.len()<100{bucket.push(format!("{source} -> {}#{}{}",target.owner,target.name,target.descriptor));}
+                if target.kind!="invokedynamic" {
+                    let family=classify_invocation_family(&target.owner,&target.name);
+                    *summary.api_families.entry(family.to_owned()).or_insert(0)+=1;
+                    if family!="other"{
+                        let bucket=api_lines.entry(family.to_owned()).or_default();
+                        if bucket.len()<100{bucket.push(format!("{source} -> {}#{}{}",target.owner,target.name,target.descriptor));}
+                    }
                 }
                 if edge_samples<100_000{method_lines.push(format!("{source} -> {}#{}{} [{}]",target.owner,target.name,target.descriptor,target.kind));edge_samples+=1;}
             }
@@ -468,7 +469,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     for line in &method_lines{method_report.push_str(line);method_report.push('\n');}
     let mut class_report=format!("RUST CLASS MAP\nClasses parsed: {}\n\n",summary.classes_parsed);
     for line in &class_lines{class_report.push_str(line);class_report.push('\n');}
-    let mut api_report=String::from("RUST API FAMILY MAP\nCounts are direct bytecode invocation-site heuristics.\n\n");
+    let mut api_report=String::from("RUST API FAMILY MAP\nCounts cover direct bytecode invocation-site heuristics; invokedynamic bootstrap targets are excluded.\n\n");
     for (family,count) in &summary.api_families{
         api_report.push_str(&format!("{family}: {count}\n"));
         if let Some(samples)=api_lines.get(family){for sample in samples{api_report.push_str("  ");api_report.push_str(sample);api_report.push('\n');}}
