@@ -1417,6 +1417,8 @@ class MainActivity : Activity() {
             val relative = file.relativeTo(sourceRoot).path
             val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)); setBackgroundColor(Color.rgb(14, 18, 16)) }
             val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            var activeCode = ""
+            var activeEngine = ""
             content.addView(tabs, matchWrap())
             val methodBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1458,8 +1460,6 @@ class MainActivity : Activity() {
             val codeView = TextView(this).apply { textSize = 12f; setTextColor(Color.rgb(220, 229, 220)); setBackgroundColor(Color.rgb(14, 18, 16)); setPadding(dp(10), dp(12), dp(10), dp(18)); typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setLineSpacing(dp(2).toFloat(), 1f) }
             val scroll = ScrollView(this).apply { isFillViewport = false; addView(codeView) }
             content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(440)))
-            var activeCode = ""
-            var activeEngine = ""
             methodButton.setOnClickListener {
                     if (activeCode.isBlank()) {
                         showResult("Сначала выбери доступный результат декомпилятора.")
