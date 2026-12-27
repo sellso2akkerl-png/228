@@ -1454,11 +1454,11 @@ class MainActivity : Activity() {
                             val line = activeCode.substring(0, found.range.first).count { it == '\n' } + 1
                             "${found.groupValues[1]}()  ·  строка $line" to found.range.first
                         }.toMutableList()
-                        val className = Regex("""\\bclass\\s+([A-Za-z_$][\\w$]*)""")
+                        val className = Regex("""\bclass\s+([A-Za-z_$][\w$]*)""")
                             .find(activeCode)?.groupValues?.get(1)
                         if (!className.isNullOrBlank()) {
                             val constructorPattern = Regex(
-                                """(?m)^[ \\t]*(?:(?:public|protected|private)\\s+)?${Regex.escape(className)}\\s*\\([^;{}\\n]*\\)\\s*(?:throws\\s+[^{}\\n]+)?\\s*\\{"""
+                                """(?m)^[ \t]*(?:(?:public|protected|private)\s+)?${Regex.escape(className)}\s*\([^;{}\n]*\)\s*(?:throws\s+[^{}\n]+)?\s*\{"""
                             )
                             constructorPattern.findAll(activeCode).forEach { found ->
                                 val line = activeCode.substring(0, found.range.first).count { it == '\n' } + 1
