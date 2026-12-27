@@ -49,7 +49,7 @@ class MainActivity : Activity() {
     private lateinit var progressPercent: TextView
     private lateinit var progressEta: TextView
     private var taskStartedAtMs: Long = 0L
-    private var selectedProcessingMode = 0
+    private var selectedProcessingMode = 3
     private var currentStageCount = 4
 
     private var resultDir: File? = null
@@ -118,6 +118,31 @@ class MainActivity : Activity() {
         hero.addView(label("АНАЛИЗИРУЙТЕ. ИССЛЕДУЙТЕ. ПОНИМАЙТЕ.", 11f, Color.rgb(179, 190, 179), true).apply {
             setPadding(0, dp(14), 0, dp(2))
         })
+
+        val engineStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        listOf("CFR", "VINEFLOWER", "PROCYON").forEachIndexed { index, engine ->
+            val chip = TextView(this).apply {
+                text = engine
+                textSize = 9f
+                letterSpacing = 0.08f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(if (index == 0) Color.rgb(10, 12, 12) else Color.rgb(205, 218, 202))
+                setPadding(dp(9), dp(7), dp(9), dp(7))
+                background = rounded(
+                    intArrayOf(if (index == 0) cyan else Color.rgb(39, 49, 41)),
+                    dp(5).toFloat()
+                )
+            }
+            engineStrip.addView(chip, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(7) })
+        }
+        hero.addView(engineStrip)
         content.addView(hero, matchWrap().apply { bottomMargin = dp(10) })
 
         val progressCard = LinearLayout(this).apply {
@@ -165,7 +190,7 @@ class MainActivity : Activity() {
             "Быстрый · CFR + Rust-анализ",
             "Vineflower отдельно · CFR + Vineflower + Rust-анализ",
             "Procyon отдельно · CFR + Procyon + Rust-анализ",
-            "Полный · CFR + Vineflower + Procyon + Rust-анализ"
+            "Полный · все 3 движка + Rust-анализ · рекомендуется"
         )
         modeLabels.forEachIndexed { index, caption ->
             modeChoices.addView(RadioButton(this).apply {
