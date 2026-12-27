@@ -309,6 +309,22 @@ fn method_declared_in_hierarchy(
     false
 }
 
+/// Resolves a direct symbolic reference only when its owner has one unambiguous
+/// declaration in the scanned class set. Duplicate owners stay unresolved.
+fn resolves_internal_method_reference(
+    owner: &str,
+    name: &str,
+    descriptor: &str,
+    hierarchy: &HashMap<String, Vec<String>>,
+    methods: &HashSet<String>,
+    duplicate_class_names: &HashSet<String>,
+) -> bool {
+    if duplicate_class_names.contains(owner) { return false; }
+    let key = format!("{owner}#{name}{descriptor}");
+    methods.contains(&key)
+        || method_declared_in_hierarchy(owner, name, descriptor, hierarchy, methods)
+}
+
 fn csv_quote(value:&str)->String{
     let mut out=String::from("\"");
     for ch in value.chars(){if ch=='"'{out.push('"');}out.push(ch);}
@@ -423,8 +439,10 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
                 summary.invocation_sites+=1;
                 if target.kind!="invokedynamic"{
                     let key=format!("{}#{}{}",target.owner,target.name,target.descriptor);
-                    if !duplicate_class_names.contains(&target.owner) && (methods_set.contains(&key)
-                        || method_declared_in_hierarchy(&target.owner,&target.name,&target.descriptor,&class_hierarchy,&methods_set)) {
+                    if resolves_internal_method_reference(
+                        &target.owner, &target.name, &target.descriptor,
+                        &class_hierarchy, &methods_set, &duplicate_class_names,
+                    ) {
                         summary.internal_method_links+=1;
                     } else {
                         summary.unresolved_method_links+=1;
@@ -4867,6 +4885,21 @@ mod method_hierarchy_resolution_tests {
         assert!(method_declared_in_hierarchy("app/Child", "inherited", "()V", &hierarchy, &methods));
         assert!(method_declared_in_hierarchy("app/Child", "execute", "()V", &hierarchy, &methods));
         assert!(!method_declared_in_hierarchy("app/Child", "missing", "()V", &hierarchy, &methods));
+    }
+
+    #[test]
+    fn refuses_internal_resolution_for_duplicate_declared_owner() {
+        let hierarchy = HashMap::from([
+            ("app/Target".to_owned(), vec![]),
+        ]);
+        let methods = HashSet::from(["app/Target#run()V".to_owned()]);
+        let duplicates = HashSet::from(["app/Target".to_owned()]);
+        assert!(!super::resolves_internal_method_reference(
+            "app/Target", "run", "()V", &hierarchy, &methods, &duplicates,
+        ));
+        assert!(super::resolves_internal_method_reference(
+            "app/Target", "run", "()V", &hierarchy, &methods, &HashSet::new(),
+        ));
     }
 
     #[test]
