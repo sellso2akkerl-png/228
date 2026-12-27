@@ -1473,6 +1473,39 @@ class MainActivity : Activity() {
             content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(440)))
             var activeCode = ""
             var activeEngine = ""
+            var currentMatch = 0
+            val matchBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val matchCounter = label("0 / 0", 10f, muted)
+            fun navigateMatch(delta: Int) {
+                val query = search.text.toString()
+                if (query.isBlank() || activeCode.isBlank()) return
+                val offsets = Regex(java.util.regex.Pattern.quote(query), RegexOption.IGNORE_CASE)
+                    .findAll(activeCode).map { it.range.first }.toList()
+                if (offsets.isEmpty()) { matchCounter.text = "0 / 0"; return }
+                currentMatch = (currentMatch + delta).mod(offsets.size)
+                val offset = offsets[currentMatch]
+                scroll.post {
+                    val layout = codeView.layout ?: return@post
+                    val line = layout.getLineForOffset(offset)
+                    scroll.smoothScrollTo(0, layout.getLineTop(line).coerceAtLeast(0))
+                }
+                matchCounter.text = "${currentMatch + 1} / ${offsets.size}"
+            }
+            val previousMatch = Button(this).apply {
+                text = "↑"; textSize = 12f; isAllCaps = false
+                setOnClickListener { navigateMatch(-1) }
+            }
+            val nextMatch = Button(this).apply {
+                text = "↓"; textSize = 12f; isAllCaps = false
+                setOnClickListener { navigateMatch(1) }
+            }
+            matchBar.addView(previousMatch, LinearLayout.LayoutParams(dp(48), dp(36)))
+            matchBar.addView(nextMatch, LinearLayout.LayoutParams(dp(48), dp(36)))
+            matchBar.addView(matchCounter, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            content.addView(matchBar, matchWrap())
             fun render(engine: String, engineRoot: File) {
                 val candidate = File(engineRoot, relative)
                 if (!candidate.isFile) { activeCode = ""; activeEngine = engine; codeView.text = "Для этого класса нет результата движка $engine."; meta.text = "Результат отсутствует"; return }
@@ -1488,8 +1521,11 @@ class MainActivity : Activity() {
             search.addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    val query = s?.toString().orEmpty(); codeView.text = if (activeCode.isBlank()) codeView.text else highlightJava(activeCode, query)
+                    val query = s?.toString().orEmpty()
+                    currentMatch = 0
+                    codeView.text = if (activeCode.isBlank()) codeView.text else highlightJava(activeCode, query)
                     val matches = if (query.isBlank() || activeCode.isBlank()) 0 else Regex(java.util.regex.Pattern.quote(query), RegexOption.IGNORE_CASE).findAll(activeCode).count()
+                    matchCounter.text = if (matches == 0) "0 / 0" else "1 / $matches"
                     meta.text = if (activeCode.isBlank()) "Результат отсутствует" else "$activeEngine · совпадений: $matches · ${activeCode.lines().size} строк"
                 }
                 override fun afterTextChanged(s: android.text.Editable?) = Unit
