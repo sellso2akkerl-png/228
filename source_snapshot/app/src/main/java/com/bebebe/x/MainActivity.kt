@@ -1346,7 +1346,7 @@ class MainActivity : Activity() {
                         background = rounded(intArrayOf(this@MainActivity.panel, this@MainActivity.panel), dp(7).toFloat())
                     }
                     panel.addView(filter, matchWrap())
-                    val counter = label("@@{javaFiles.size} Java-файлов", 11f, muted)
+                    val counter = label("${javaFiles.size} Java-файлов", 11f, muted)
                     panel.addView(counter)
                     val list = ListView(this).apply {
                         divider = android.graphics.drawable.ColorDrawable(Color.rgb(42, 49, 44))
@@ -1356,7 +1356,7 @@ class MainActivity : Activity() {
                         javaFiles.map { it.relativeTo(preferredRoot).path })
                     list.adapter = adapter
                     panel.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(440)))
-                    val dialog = AlertDialog.Builder(this).setTitle("CODE EXPLORER · @@{javaFiles.size}")
+                    val dialog = AlertDialog.Builder(this).setTitle("CODE EXPLORER · ${javaFiles.size}")
                         .setView(panel).setNegativeButton("Закрыть", null).create()
                     list.setOnItemClickListener { _, _, position, _ ->
                         val relative = adapter.getItem(position) ?: return@setOnItemClickListener
@@ -1369,13 +1369,13 @@ class MainActivity : Activity() {
                             adapter.clear()
                             adapter.addAll(javaFiles.asSequence().map { it.relativeTo(preferredRoot).path }
                                 .filter { it.contains(query, ignoreCase = true) }.take(500).toList())
-                            counter.text = "Показано: @@{adapter.count} · всего: @@{javaFiles.size}"
+                            counter.text = "Показано: ${adapter.count} · всего: ${javaFiles.size}"
                         }
                         override fun afterTextChanged(s: android.text.Editable?) = Unit
                     })
                     dialog.show()
                 }
-            } catch (e: Throwable) { showResult("Не удалось получить список Java-файлов из Rust: @@{e.message}") }
+            } catch (e: Throwable) { showResult("Не удалось получить список Java-файлов из Rust: ${e.message}") }
         }.start()
     }
 
