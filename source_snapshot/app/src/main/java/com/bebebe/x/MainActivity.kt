@@ -1418,6 +1418,53 @@ class MainActivity : Activity() {
             val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)); setBackgroundColor(Color.rgb(14, 18, 16)) }
             val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             content.addView(tabs, matchWrap())
+            val methodBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(5), 0, dp(5))
+            }
+            val methodButton = Button(this).apply {
+                text = "ПЕРЕЙТИ К МЕТОДУ"
+                textSize = 10f
+                isAllCaps = false
+                setTextColor(Color.rgb(205, 235, 190))
+                background = rounded(intArrayOf(Color.rgb(39, 55, 39), Color.rgb(27, 38, 29)), dp(6).toFloat())
+                setOnClickListener {
+                    if (activeCode.isBlank()) {
+                        showResult("Сначала выбери доступный результат декомпилятора.")
+                    } else {
+                        val methodPattern = Regex(
+                            """(?m)^[ \t]*(?:(?:public|protected|private|static|final|abstract|synchronized|native|strictfp|default)\s+)*(?:[\w$<>.?\\[\\],]+\s+)+([A-Za-z_$][\w$]*)\s*\([^;{}\n]*\)\s*(?:throws\s+[^{}\n]+)?\s*\{"""
+                        )
+                        val methods = methodPattern.findAll(activeCode).map { found ->
+                            val line = activeCode.substring(0, found.range.first).count { it == '\n' } + 1
+                            "\${found.groupValues[1]}()  ·  строка $line" to found.range.first
+                        }.toList()
+                        if (methods.isEmpty()) {
+                            showResult("Не удалось распознать объявления методов в этом исходнике.")
+                        } else {
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("МЕТОДЫ · \${methods.size}")
+                                .setItems(methods.map { it.first }.toTypedArray()) { _, which ->
+                                    val offset = methods[which].second
+                                    scroll.post {
+                                        val layout = codeView.layout
+                                        if (layout != null) {
+                                            val line = layout.getLineForOffset(offset)
+                                            scroll.smoothScrollTo(0, layout.getLineTop(line).coerceAtLeast(0))
+                                        }
+                                    }
+                                }
+                                .setNegativeButton("Закрыть", null)
+                                .show()
+                        }
+                    }
+                }
+            }
+            methodBar.addView(methodButton, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)
+            ))
+            content.addView(methodBar, matchWrap())
             val search = EditText(this).apply { hint = "Найти в этом файле"; setSingleLine(true); textSize = 13f; setTextColor(Color.WHITE); setHintTextColor(muted); setPadding(dp(10), dp(8), dp(10), dp(8)); background = rounded(intArrayOf(panel, panel), dp(6).toFloat()) }
             content.addView(search, matchWrap())
             val meta = label("", 10f, muted); content.addView(meta)
