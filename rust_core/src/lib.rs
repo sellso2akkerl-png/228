@@ -295,11 +295,12 @@ fn method_declared_in_hierarchy(
     descriptor: &str,
     hierarchy: &HashMap<String, Vec<String>>,
     methods: &HashSet<String>,
+    duplicate_class_names: &HashSet<String>,
 ) -> bool {
     let mut pending = hierarchy.get(owner).cloned().unwrap_or_default();
     let mut visited = HashSet::new();
     while let Some(parent) = pending.pop() {
-        if !visited.insert(parent.clone()) { continue; }
+        if !visited.insert(parent.clone()) || duplicate_class_names.contains(&parent) { continue; }
         let key = format!("{parent}#{name}{descriptor}");
         if methods.contains(&key) { return true; }
         if let Some(next) = hierarchy.get(&parent) {
@@ -322,7 +323,7 @@ fn resolves_internal_method_reference(
     if duplicate_class_names.contains(owner) { return false; }
     let key = format!("{owner}#{name}{descriptor}");
     methods.contains(&key)
-        || method_declared_in_hierarchy(owner, name, descriptor, hierarchy, methods)
+        || method_declared_in_hierarchy(owner, name, descriptor, hierarchy, methods, duplicate_class_names)
 }
 
 fn csv_quote(value:&str)->String{
@@ -4882,9 +4883,9 @@ mod method_hierarchy_resolution_tests {
             "app/Base#inherited()V".to_owned(),
             "app/Contract#execute()V".to_owned(),
         ]);
-        assert!(method_declared_in_hierarchy("app/Child", "inherited", "()V", &hierarchy, &methods));
-        assert!(method_declared_in_hierarchy("app/Child", "execute", "()V", &hierarchy, &methods));
-        assert!(!method_declared_in_hierarchy("app/Child", "missing", "()V", &hierarchy, &methods));
+        assert!(method_declared_in_hierarchy("app/Child", "inherited", "()V", &hierarchy, &methods, &HashSet::new()));
+        assert!(method_declared_in_hierarchy("app/Child", "execute", "()V", &hierarchy, &methods, &HashSet::new()));
+        assert!(!method_declared_in_hierarchy("app/Child", "missing", "()V", &hierarchy, &methods, &HashSet::new()));
     }
 
     #[test]
@@ -4903,13 +4904,31 @@ mod method_hierarchy_resolution_tests {
     }
 
     #[test]
+    fn does_not_resolve_through_duplicate_parent_or_interface() {
+        let hierarchy = HashMap::from([
+            ("app/Child".to_owned(), vec!["app/Base".to_owned(), "app/Contract".to_owned()]),
+        ]);
+        let methods = HashSet::from([
+            "app/Base#inherited()V".to_owned(),
+            "app/Contract#execute()V".to_owned(),
+        ]);
+        let duplicates = HashSet::from(["app/Base".to_owned(), "app/Contract".to_owned()]);
+        assert!(!method_declared_in_hierarchy(
+            "app/Child", "inherited", "()V", &hierarchy, &methods, &duplicates,
+        ));
+        assert!(!method_declared_in_hierarchy(
+            "app/Child", "execute", "()V", &hierarchy, &methods, &duplicates,
+        ));
+    }
+
+    #[test]
     fn handles_cyclic_or_repeated_hierarchy_entries() {
         let hierarchy = HashMap::from([
             ("A".to_owned(), vec!["B".to_owned()]),
             ("B".to_owned(), vec!["A".to_owned()]),
         ]);
         let methods = HashSet::new();
-        assert!(!method_declared_in_hierarchy("A", "run", "()V", &hierarchy, &methods));
+        assert!(!method_declared_in_hierarchy("A", "run", "()V", &hierarchy, &methods, &HashSet::new()));
     }
 }
 
