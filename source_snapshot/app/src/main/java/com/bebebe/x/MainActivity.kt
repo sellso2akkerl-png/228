@@ -1578,6 +1578,17 @@ class MainActivity : Activity() {
                     val matches = if (query.isBlank() || activeCode.isBlank()) 0 else Regex(java.util.regex.Pattern.quote(query), RegexOption.IGNORE_CASE).findAll(activeCode).count()
                     matchCounter.text = if (matches == 0) "0 / 0" else "1 / $matches"
                     meta.text = if (activeCode.isBlank()) "Результат отсутствует" else "$activeEngine · совпадений: $matches · ${activeCode.lines().size} строк"
+                    if (matches > 0) {
+                        val firstOffset = Regex(java.util.regex.Pattern.quote(query), RegexOption.IGNORE_CASE)
+                            .find(activeCode)?.range?.first ?: -1
+                        if (firstOffset >= 0) {
+                            codeView.post {
+                                val layout = codeView.layout ?: return@post
+                                val line = layout.getLineForOffset(firstOffset)
+                                scroll.smoothScrollTo(0, layout.getLineTop(line).coerceAtLeast(0))
+                            }
+                        }
+                    }
                 }
                 override fun afterTextChanged(s: android.text.Editable?) = Unit
             })
