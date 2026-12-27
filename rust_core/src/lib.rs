@@ -805,7 +805,7 @@ fn java_delimiter_imbalance(source:&str)->usize{
                 else if b==b'\\'{escaped=true;}
                 else if (state==1 && b==b'"') || (state==2 && b==b'\''){state=0;}
             }
-            3=>{if b==b'\\n'{state=0;}}
+            3=>{if b==b'\n'{state=0;}}
             4=>{if b==b'*' && i+1<bytes.len() && bytes[i+1]==b'/'{state=0;i+=2;continue;}}
             5=>{if b==b'"' && i+2<bytes.len() && bytes[i+1]==b'"' && bytes[i+2]==b'"'{state=0;i+=3;continue;}}
             _=>{}
