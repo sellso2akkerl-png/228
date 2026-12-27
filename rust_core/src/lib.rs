@@ -781,6 +781,7 @@ pub fn create_recovered_project(root:&Path)->Result<serde_json::Value,String>{
 fn decompiler_quality_score(path:&Path)->Result<i64,String>{
     if fs::metadata(path).map_err(|e|e.to_string())?.len()>5*1024*1024{return Err("Java source exceeds 5 MiB scoring limit".to_owned());}
     let source=fs::read_to_string(path).map_err(|e|e.to_string())?;
+    if source.trim().is_empty(){return Err("Java source is empty".to_owned());}
     let non_empty=source.lines().filter(|l|!l.trim().is_empty()).count() as i64;
     let mut type_count=0i64;
     for token in source.split(|ch:char|!ch.is_ascii_alphanumeric()&&ch!='_'){
@@ -791,7 +792,14 @@ fn decompiler_quality_score(path:&Path)->Result<i64,String>{
     for term in ["decompilation failed","could not load","error decompiling","unsupported feature"]{
         warnings+=lower.match_indices(term).count() as i64;
     }
-    Ok(non_empty+(source.len() as i64/80).min(2000)+type_count*25-warnings*250)
+    // A very large but structurally truncated file must not beat a smaller,
+    // complete result merely because the old score rewarded source length.
+    let open_braces=source.bytes().filter(|byte|*byte==b'{').count() as i64;
+    let close_braces=source.bytes().filter(|byte|*byte==b'}').count() as i64;
+    let brace_penalty=(open_braces-close_braces).abs().min(100) * 10_000;
+    let missing_type_penalty=if type_count==0{10_000}else{0};
+    Ok(non_empty+(source.len() as i64/80).min(2000)+type_count*25
+        -warnings*10_000-brace_penalty-missing_type_penalty)
 }
 
 pub fn compare_decompiler_outputs(root:&Path)->Result<serde_json::Value,String>{
@@ -2396,7 +2404,7 @@ mod tests {
         }
         fs::write(root.path().join("decompiled/Demo.java"),"class Demo {}").unwrap();
         fs::write(root.path().join("decompiled_vineflower/Demo.java"),"package demo;\npublic class Demo {\n void run() {}\n}").unwrap();
-        fs::write(root.path().join("decompiled_procyon/Demo.java"),"decompilation failed").unwrap();
+        fs::write(root.path().join("decompiled_procyon/Demo.java"),format!("class Demo {{\\n{}\\n", "    void broken() {".repeat(120))).unwrap();
         let summary=compare_decompiler_outputs(root.path()).unwrap();
         assert_eq!(summary["best_count"],1);
         let best=fs::read_to_string(root.path().join("decompiled_best/Demo.java")).unwrap();
