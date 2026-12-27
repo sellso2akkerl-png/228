@@ -1520,12 +1520,33 @@ class MainActivity : Activity() {
             matchBar.addView(matchCounter, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             content.addView(matchBar, matchWrap())
             fun render(engine: String, engineRoot: File) {
+                currentMatch = 0
                 val candidate = File(engineRoot, relative)
-                if (!candidate.isFile) { activeCode = ""; activeEngine = engine; codeView.text = "Для этого класса нет результата движка $engine."; meta.text = "Результат отсутствует"; return }
+                if (!candidate.isFile) {
+                    activeCode = ""
+                    activeEngine = engine
+                    codeView.text = "Для этого класса нет результата движка $engine."
+                    meta.text = "Результат отсутствует"
+                    matchCounter.text = "0 / 0"
+                    return
+                }
                 val loaded = RustBridge.nativeReadTextFile(candidate.absolutePath)
-                if (loaded.startsWith("[BEBEBE_RUST_READ_ERROR]")) { activeCode = ""; codeView.text = loaded.removePrefix("[BEBEBE_RUST_READ_ERROR] "); meta.text = "Ошибка чтения"; return }
-                activeCode = loaded; activeEngine = engine; codeView.text = highlightJava(activeCode, search.text.toString())
-                meta.text = "$engine · ${activeCode.lines().size} строк · ${activeCode.length} символов"
+                if (loaded.startsWith("[BEBEBE_RUST_READ_ERROR]")) {
+                    activeCode = ""
+                    activeEngine = engine
+                    codeView.text = loaded.removePrefix("[BEBEBE_RUST_READ_ERROR] ")
+                    meta.text = "Ошибка чтения"
+                    matchCounter.text = "0 / 0"
+                    return
+                }
+                activeCode = loaded
+                activeEngine = engine
+                val query = search.text.toString()
+                codeView.text = highlightJava(activeCode, query)
+                val matches = if (query.isBlank()) 0 else
+                    Regex(java.util.regex.Pattern.quote(query), RegexOption.IGNORE_CASE).findAll(activeCode).count()
+                matchCounter.text = if (matches == 0) "0 / 0" else "1 / $matches"
+                meta.text = "$engine · ${activeCode.lines().size} строк · ${activeCode.length} символов · совпадений: $matches"
             }
             engineDirs.filter { it.second.isDirectory }.forEach { (engine, dir) ->
                 val tab = Button(this).apply { text = engine; textSize = 10f; isAllCaps = false; setTextColor(Color.rgb(220, 235, 220)); background = rounded(intArrayOf(Color.rgb(35, 46, 37), Color.rgb(27, 35, 29)), dp(6).toFloat()); setPadding(dp(5), 0, dp(5), 0); setOnClickListener { render(engine, dir) } }
