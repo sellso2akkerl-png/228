@@ -1429,6 +1429,20 @@ class MainActivity : Activity() {
                 isAllCaps = false
                 setTextColor(Color.rgb(205, 235, 190))
                 background = rounded(intArrayOf(Color.rgb(39, 55, 39), Color.rgb(27, 38, 29)), dp(6).toFloat())
+
+            }
+            methodBar.addView(methodButton, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)
+            ))
+            content.addView(methodBar, matchWrap())
+            val search = EditText(this).apply { hint = "Найти в этом файле"; setSingleLine(true); textSize = 13f; setTextColor(Color.WHITE); setHintTextColor(muted); setPadding(dp(10), dp(8), dp(10), dp(8)); background = rounded(intArrayOf(panel, panel), dp(6).toFloat()) }
+            content.addView(search, matchWrap())
+            val meta = label("", 10f, muted); content.addView(meta)
+            val codeView = TextView(this).apply { textSize = 12f; setTextColor(Color.rgb(220, 229, 220)); setBackgroundColor(Color.rgb(14, 18, 16)); setPadding(dp(10), dp(12), dp(10), dp(18)); typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setLineSpacing(dp(2).toFloat(), 1f) }
+            val scroll = ScrollView(this).apply { isFillViewport = false; addView(codeView) }
+            content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(440)))
+            var activeCode = ""
+            var activeEngine = ""
                 setOnClickListener {
                     if (activeCode.isBlank()) {
                         showResult("Сначала выбери доступный результат декомпилятора.")
@@ -1460,19 +1474,6 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-            }
-            methodBar.addView(methodButton, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)
-            ))
-            content.addView(methodBar, matchWrap())
-            val search = EditText(this).apply { hint = "Найти в этом файле"; setSingleLine(true); textSize = 13f; setTextColor(Color.WHITE); setHintTextColor(muted); setPadding(dp(10), dp(8), dp(10), dp(8)); background = rounded(intArrayOf(panel, panel), dp(6).toFloat()) }
-            content.addView(search, matchWrap())
-            val meta = label("", 10f, muted); content.addView(meta)
-            val codeView = TextView(this).apply { textSize = 12f; setTextColor(Color.rgb(220, 229, 220)); setBackgroundColor(Color.rgb(14, 18, 16)); setPadding(dp(10), dp(12), dp(10), dp(18)); typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setLineSpacing(dp(2).toFloat(), 1f) }
-            val scroll = ScrollView(this).apply { isFillViewport = false; addView(codeView) }
-            content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(440)))
-            var activeCode = ""
-            var activeEngine = ""
             var currentMatch = 0
             val matchBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
