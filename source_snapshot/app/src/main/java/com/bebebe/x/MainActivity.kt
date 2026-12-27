@@ -1443,7 +1443,7 @@ class MainActivity : Activity() {
             content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(440)))
             var activeCode = ""
             var activeEngine = ""
-                setOnClickListener {
+            methodButton.setOnClickListener {
                     if (activeCode.isBlank()) {
                         showResult("Сначала выбери доступный результат декомпилятора.")
                     } else {
