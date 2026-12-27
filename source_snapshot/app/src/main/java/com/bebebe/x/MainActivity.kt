@@ -1453,7 +1453,19 @@ class MainActivity : Activity() {
                         val methods = methodPattern.findAll(activeCode).map { found ->
                             val line = activeCode.substring(0, found.range.first).count { it == '\n' } + 1
                             "${found.groupValues[1]}()  ·  строка $line" to found.range.first
-                        }.toList()
+                        }.toMutableList()
+                        val className = Regex("""\\bclass\\s+([A-Za-z_$][\\w$]*)""")
+                            .find(activeCode)?.groupValues?.get(1)
+                        if (!className.isNullOrBlank()) {
+                            val constructorPattern = Regex(
+                                """(?m)^[ \\t]*(?:(?:public|protected|private)\\s+)?${Regex.escape(className)}\\s*\\([^;{}\\n]*\\)\\s*(?:throws\\s+[^{}\\n]+)?\\s*\\{"""
+                            )
+                            constructorPattern.findAll(activeCode).forEach { found ->
+                                val line = activeCode.substring(0, found.range.first).count { it == '\n' } + 1
+                                methods.add("$className()  ·  конструктор · строка $line" to found.range.first)
+                            }
+                        }
+                        methods.sortBy { it.second }
                         if (methods.isEmpty()) {
                             showResult("Не удалось распознать объявления методов в этом исходнике.")
                         } else {
