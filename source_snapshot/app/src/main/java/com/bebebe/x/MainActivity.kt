@@ -1434,7 +1434,7 @@ class MainActivity : Activity() {
                         showResult("Сначала выбери доступный результат декомпилятора.")
                     } else {
                         val methodPattern = Regex(
-                            """(?m)^[ \t]*(?:(?:public|protected|private|static|final|abstract|synchronized|native|strictfp|default)\s+)*(?:[\w$<>.?\\[\\],]+\s+)+([A-Za-z_$][\w$]*)\s*\([^;{}\n]*\)\s*(?:throws\s+[^{}\n]+)?\s*\{"""
+                            """(?m)^[ \t]*(?:(?:public|protected|private|static|final|abstract|synchronized|native|strictfp|default)\s+)*(?:[\w$<>.?\[\],]+\s+)+([A-Za-z_$][\w$]*)\s*\([^;{}\n]*\)\s*(?:throws\s+[^{}\n]+)?\s*\{"""
                         )
                         val methods = methodPattern.findAll(activeCode).map { found ->
                             val line = activeCode.substring(0, found.range.first).count { it == '\n' } + 1
