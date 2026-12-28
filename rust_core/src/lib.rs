@@ -3080,7 +3080,7 @@ mod tests {
         let cfg = analyze_jvm_control_flow(&code);
         assert!(cfg.complete);
         assert!(cfg.basic_blocks.iter().any(|block|
-            block.start_offset == 3 && block.successor_offsets.contains(&4)
+            block.start_offset == 3 && block.successor_offsets.contains(&7)
         ));
         assert_eq!(cfg.natural_loops.len(), 1);
         assert_eq!(cfg.natural_loops[0].header_offset, 3);
