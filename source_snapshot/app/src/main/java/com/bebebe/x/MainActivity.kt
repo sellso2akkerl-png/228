@@ -1193,7 +1193,7 @@ class MainActivity : Activity() {
                             )
                             if (!fallbackResult.startsWith("ERROR:")) {
                                 procyonFallbacks++
-                                procyonFallbackManifest.appendText(fallbackRelative.replace('\\\\', '/') + "\\n")
+                                procyonFallbackManifest.appendText(fallbackRelative.replace('\\', '/') + "\n")
                             }
                         } catch (_: Exception) { }
                         if (procyonErrors <= 5) {
