@@ -815,8 +815,50 @@ fn java_delimiter_imbalance(source:&str)->usize{
     imbalance.saturating_add(stack.len()).saturating_add(usize::from(matches!(state,1|2|4|5)))
 }
 
+/// Masks Java string, character and text-block contents before searching for
+/// decompiler failure markers. Comments remain visible because decompilers often
+/// put explicit failure annotations there (for example, /* JADX ERROR */).
+fn java_mask_string_literals(source:&str)->String{
+    let bytes=source.as_bytes();
+    let mut masked=bytes.to_vec();
+    let mut i=0usize;
+    while i<bytes.len(){
+        if bytes[i]==b'"' {
+            let text_block=i+2<bytes.len()&&bytes[i+1]==b'"'&&bytes[i+2]==b'"';
+            let delimiter=if text_block{3}else{1};
+            let start=i;
+            i+=delimiter;
+            while i<bytes.len(){
+                if bytes[i]==b'\\' {
+                    // Escaped quotes do not terminate a literal.
+                    masked[i]=b' ';
+                    if i+1<bytes.len(){masked[i+1]=if bytes[i+1]==b'\\n'{b'\\n'}else{b' '};}
+                    i=(i+2).min(bytes.len());
+                    continue;
+                }
+                let closes=if text_block {
+                    i+2<bytes.len()&&bytes[i]==b'"'&&bytes[i+1]==b'"'&&bytes[i+2]==b'"'
+                } else {bytes[i]==b'"'};
+                if closes {i+=delimiter;break;}
+                i+=1;
+            }
+            for byte in &mut masked[start..i]{if *byte!=b'\\n'&&*byte!=b'\\r'{*byte=b' ';}}
+        } else if bytes[i]==b'\\'' {
+            let start=i;
+            i+=1;
+            while i<bytes.len(){
+                if bytes[i]==b'\\' {i=(i+2).min(bytes.len());continue;}
+                if bytes[i]==b'\\'' {i+=1;break;}
+                i+=1;
+            }
+            for byte in &mut masked[start..i]{if *byte!=b'\\n'&&*byte!=b'\\r'{*byte=b' ';}}
+        } else {i+=1;}
+    }
+    String::from_utf8_lossy(&masked).into_owned()
+}
+
 fn java_decompiler_placeholder_count(source:&str)->usize{
-    let lower=source.to_ascii_lowercase();
+    let lower=java_mask_string_literals(source).to_ascii_lowercase();
     [
         "decompilation failed",
         "failed to decompile",
@@ -825,7 +867,7 @@ fn java_decompiler_placeholder_count(source:&str)->usize{
         "unresolved compilation problem",
         "method body not available",
         "throw new unsupportedoperationexception",
-        "throw new runtimeexception(\"decompilation",
+        "throw new runtimeexception(",
         "/* jadx error */",
         "/* error */",
     ].iter().map(|term|lower.match_indices(term).count()).sum()
@@ -5296,6 +5338,21 @@ mod decompiler_quality_signal_tests {
     fn accepts_normal_java_without_placeholder_markers() {
         let source = "class Healthy { int value() { return 7; } }";
         assert_eq!(java_decompiler_placeholder_count(source), 0);
+    }
+
+    #[test]
+    fn ignores_failure_words_inside_java_literals_but_keeps_comments() {
+        let source = r#"
+            class Example {
+                String message = "Could not be decompiled";
+                String block = """
+                    throw new UnsupportedOperationException()
+                    """;
+                // JADX ERROR: could not be decompiled
+                void run() { throw new UnsupportedOperationException(); }
+            }
+        "#;
+        assert_eq!(java_decompiler_placeholder_count(source), 2);
     }
 }
 
