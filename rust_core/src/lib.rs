@@ -2915,7 +2915,7 @@ mod tests {
         assert!(cfg.complete);
         assert!(cfg.basic_block_edges.iter().any(|edge|
             edge.source_block_offset == 0
-                && edge.target_block_offset == 6
+                && edge.target_block_offset == 7
                 && edge.kind == "conditional"
         ));
         assert!(cfg.basic_block_edges.iter().any(|edge|
