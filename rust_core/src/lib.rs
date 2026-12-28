@@ -1572,6 +1572,13 @@ pub struct JvmBackEdge {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct JvmBranchEdge {
+    pub source_offset: usize,
+    pub target_offset: usize,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct JvmControlFlowSummary {
     pub instruction_count: usize,
     pub basic_block_count: usize,
@@ -1583,6 +1590,7 @@ pub struct JvmControlFlowSummary {
     pub backward_unconditional_branch_edges: usize,
     pub backward_switch_edges: usize,
     pub backward_edges: Vec<JvmBackEdge>,
+    pub branch_edges: Vec<JvmBranchEdge>,
     pub conditional_branch_count: usize,
     pub switch_count: usize,
     pub invalid_branch_targets: usize,
@@ -1825,6 +1833,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     let mut backward_unconditional_branch_edges = 0usize;
     let mut backward_switch_edges = 0usize;
     let mut backward_edges = Vec::<JvmBackEdge>::new();
+    let mut branch_edges = Vec::<JvmBranchEdge>::new();
     let mut conditional_branch_count = 0usize;
     let mut switch_count = 0usize;
     let mut invalid_branch_targets = 0usize;
@@ -1863,6 +1872,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
                     let target=pc as i64+off;
                     if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
                     else {
+                        branch_edges.push(JvmBranchEdge { source_offset: pc, target_offset: target as usize, kind: "switch".to_owned() });
                         if target <= pc as i64 { backward_branch_edges += 1; backward_switch_edges += 1; backward_branch_targets.insert(target as usize); backward_edges.push(JvmBackEdge { source_offset: pc, target_offset: target as usize, kind: "switch".to_owned() }); }
                         leaders.insert(target as usize);
                         pending_branch_targets.push(target as usize);
@@ -1888,7 +1898,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
                 for off in offsets {
                     let target=pc as i64+off;
                     if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
-                    else { if target <= pc as i64 { backward_branch_edges += 1; backward_switch_edges += 1; backward_branch_targets.insert(target as usize); backward_edges.push(JvmBackEdge { source_offset: pc, target_offset: target as usize, kind: "switch".to_owned() }); } leaders.insert(target as usize); pending_branch_targets.push(target as usize);}
+                    else { branch_edges.push(JvmBranchEdge { source_offset: pc, target_offset: target as usize, kind: "switch".to_owned() }); if target <= pc as i64 { backward_branch_edges += 1; backward_switch_edges += 1; backward_branch_targets.insert(target as usize); backward_edges.push(JvmBackEdge { source_offset: pc, target_offset: target as usize, kind: "switch".to_owned() }); } leaders.insert(target as usize); pending_branch_targets.push(target as usize);}
                 }
                 let total=1+pad+8+(pairs as usize)*8;
                 if pc+total<code.len(){leaders.insert(pc+total);}
@@ -1914,6 +1924,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
             let target=pc as i64+offset;
             if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
             else {
+                branch_edges.push(JvmBranchEdge { source_offset: pc, target_offset: target as usize, kind: if is_conditional { "conditional" } else { "unconditional" }.to_owned() });
                 if target <= pc as i64 {
                     backward_branch_edges += 1;
                     if is_conditional { backward_conditional_branch_edges += 1; }
@@ -1940,6 +1951,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     // Count only edges whose destinations are real instruction boundaries.
     // A numerically in-range branch can still land inside another instruction's
     // operands and must not be reported as a valid loop/back edge.
+    branch_edges.retain(|edge| instruction_boundaries.contains(&edge.target_offset));
     backward_edges.retain(|edge| instruction_boundaries.contains(&edge.target_offset));
     backward_branch_targets.clear();
     backward_conditional_branch_edges = 0;
@@ -1977,7 +1989,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     }
     let (max_stack_height, stack_underflow_count, stack_analysis_complete) =
         analyze_linear_jvm_stack_height(code, exception_ranges, pool);
-    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),loop_header_offsets,backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,
+    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),loop_header_offsets,backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,branch_edges,
         conditional_branch_count,switch_count,invalid_branch_targets,
         exception_handler_count:exception_ranges.len(),valid_exception_handlers,
         invalid_exception_ranges,exception_edge_count,max_stack_height,stack_underflow_count,
@@ -2834,6 +2846,20 @@ mod tests {
         assert_eq!(conditional.backward_conditional_branch_edges, 1);
         assert_eq!(conditional.backward_unconditional_branch_edges, 0);
         assert_eq!(conditional.backward_switch_edges, 0);
+    }
+
+    #[test]
+    fn reports_valid_forward_and_backward_branch_edges() {
+        // goto at 0 targets return at 4; conditional at 4 targets nop at 3.
+        let cfg = analyze_jvm_control_flow(&[0xa7, 0x00, 0x04, 0x00, 0x99, 0xff, 0xff, 0xb1]);
+        assert!(cfg.complete);
+        assert_eq!(cfg.branch_edges.len(), 2);
+        assert_eq!(cfg.branch_edges[0].source_offset, 0);
+        assert_eq!(cfg.branch_edges[0].target_offset, 4);
+        assert_eq!(cfg.branch_edges[0].kind, "unconditional");
+        assert_eq!(cfg.branch_edges[1].source_offset, 4);
+        assert_eq!(cfg.branch_edges[1].target_offset, 3);
+        assert_eq!(cfg.branch_edges[1].kind, "conditional");
     }
 
     #[test]
