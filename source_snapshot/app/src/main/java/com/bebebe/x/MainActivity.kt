@@ -823,8 +823,19 @@ class MainActivity : Activity() {
                 }
 
                 if (classFiles.isNotEmpty()) {
+                    // Deep reconstruction profile: ask CFR to recover common
+                    // compiler sugar and structured constructs from obfuscated bytecode.
+                    // The CFR implementation itself remains untouched.
                     val options = mapOf(
                         "silent" to "true",
+                        "recover" to "true",
+                        "sugar" to "true",
+                        "decodelambdas" to "true",
+                        "decodeenums" to "true",
+                        "decodefinally" to "true",
+                        "decodestringswitch" to "true",
+                        "removeboilerplate" to "true",
+                        "removeinnerclasssynthetics" to "true",
                         "extraclasspath" to (
                             destination.absolutePath +
                             File.pathSeparator +
@@ -1030,9 +1041,30 @@ class MainActivity : Activity() {
                     // Construct Fernflower directly so its DecompilerContext exists before
                     // creating Vineflower's fallback sentinel. Builder.build() adds sources
                     // immediately, leaving no opportunity to seed the sentinel on Android.
+                    // Deep reconstruction profile for modern Java bytecode:
+                    // restore generic signatures, enums, assertions, switch expressions,
+                    // exception/finally structure, and local-variable information where
+                    // the class file still contains enough metadata.
+                    // Vineflower's implementation is not modified.
+                    val vineflowerOptions = mapOf(
+                        "include-runtime" to "0",
+                        "decompile-generics" to "1",
+                        "decompile-enums" to "1",
+                        "decompile-assert" to "1",
+                        "decompile-switch-expressions" to "1",
+                        "decompile-try-resources" to "1",
+                        "decompile-finally" to "1",
+                        "decompile-lvt" to "1",
+                        "decompile-inner" to "1",
+                        "decompile-lambda" to "1",
+                        "remove-bridge" to "1",
+                        "remove-synthetic" to "1",
+                        "rename-ambiguous-classes" to "1",
+                        "use-method-parameters" to "1"
+                    )
                     val vineflower = Fernflower(
                         DirectoryResultSaver(vineflowerDir),
-                        mapOf("include-runtime" to "0"),
+                        vineflowerOptions,
                         IFernflowerLogger.NO_OP
                     )
 
