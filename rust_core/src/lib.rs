@@ -1571,6 +1571,9 @@ pub struct JvmControlFlowSummary {
     pub branch_count: usize,
     pub backward_branch_edges: usize,
     pub loop_header_candidates: usize,
+    pub backward_conditional_branch_edges: usize,
+    pub backward_unconditional_branch_edges: usize,
+    pub backward_switch_edges: usize,
     pub conditional_branch_count: usize,
     pub switch_count: usize,
     pub invalid_branch_targets: usize,
@@ -1809,6 +1812,9 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     let mut branch_count = 0usize;
     let mut backward_branch_edges = 0usize;
     let mut backward_branch_targets = BTreeSet::<usize>::new();
+    let mut backward_conditional_branch_edges = 0usize;
+    let mut backward_unconditional_branch_edges = 0usize;
+    let mut backward_switch_edges = 0usize;
     let mut conditional_branch_count = 0usize;
     let mut switch_count = 0usize;
     let mut invalid_branch_targets = 0usize;
@@ -1847,7 +1853,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
                     let target=pc as i64+off;
                     if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
                     else {
-                        if target <= pc as i64 { backward_branch_edges += 1; backward_branch_targets.insert(target as usize); }
+                        if target <= pc as i64 { backward_branch_edges += 1; backward_switch_edges += 1; backward_branch_targets.insert(target as usize); }
                         leaders.insert(target as usize);
                         pending_branch_targets.push(target as usize);
                     }
@@ -1872,7 +1878,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
                 for off in offsets {
                     let target=pc as i64+off;
                     if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
-                    else { if target <= pc as i64 { backward_branch_edges += 1; backward_branch_targets.insert(target as usize); } leaders.insert(target as usize); pending_branch_targets.push(target as usize);}
+                    else { if target <= pc as i64 { backward_branch_edges += 1; backward_switch_edges += 1; backward_branch_targets.insert(target as usize); } leaders.insert(target as usize); pending_branch_targets.push(target as usize);}
                 }
                 let total=1+pad+8+(pairs as usize)*8;
                 if pc+total<code.len(){leaders.insert(pc+total);}
@@ -1898,7 +1904,12 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
             let target=pc as i64+offset;
             if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
             else {
-                if target <= pc as i64 { backward_branch_edges += 1; backward_branch_targets.insert(target as usize); }
+                if target <= pc as i64 {
+                    backward_branch_edges += 1;
+                    if is_conditional { backward_conditional_branch_edges += 1; }
+                    else { backward_unconditional_branch_edges += 1; }
+                    backward_branch_targets.insert(target as usize);
+                }
                 leaders.insert(target as usize);
                 pending_branch_targets.push(target as usize);
             }
@@ -1937,7 +1948,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     }
     let (max_stack_height, stack_underflow_count, stack_analysis_complete) =
         analyze_linear_jvm_stack_height(code, exception_ranges, pool);
-    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),
+    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,
         conditional_branch_count,switch_count,invalid_branch_targets,
         exception_handler_count:exception_ranges.len(),valid_exception_handlers,
         invalid_exception_ranges,exception_edge_count,max_stack_height,stack_underflow_count,
@@ -2780,6 +2791,20 @@ mod tests {
         assert!(cfg.complete);
         assert_eq!(cfg.backward_branch_edges, 2);
         assert_eq!(cfg.loop_header_candidates, 1);
+    }
+
+    #[test]
+    fn classifies_backward_branch_edges_by_instruction_kind() {
+        let unconditional = analyze_jvm_control_flow(&[0x00, 0xa7, 0xff, 0xff, 0xb1]);
+        assert_eq!(unconditional.backward_unconditional_branch_edges, 1);
+        assert_eq!(unconditional.backward_conditional_branch_edges, 0);
+        assert_eq!(unconditional.backward_switch_edges, 0);
+
+        // ifeq at offset 1 branches back to the nop at offset 0.
+        let conditional = analyze_jvm_control_flow(&[0x00, 0x99, 0xff, 0xff, 0xb1]);
+        assert_eq!(conditional.backward_conditional_branch_edges, 1);
+        assert_eq!(conditional.backward_unconditional_branch_edges, 0);
+        assert_eq!(conditional.backward_switch_edges, 0);
     }
 
     #[test]
