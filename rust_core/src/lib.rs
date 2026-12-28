@@ -1870,6 +1870,9 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
                 if pc+total<code.len(){leaders.insert(pc+total);}
                 total
             }
+            // Reserved/implementation-dependent opcodes are not valid JVM bytecode.
+            // Do not silently interpret them as one-byte instructions.
+            0xca | 0xcb..=0xff => { complete = false; break; }
             _ => 1,
         };
         if len==0 || pc.saturating_add(len)>code.len(){complete=false;break;}
@@ -2721,6 +2724,14 @@ mod tests {
     }
 
     #[test]
+    fn rejects_reserved_jvm_opcodes_instead_of_treating_them_as_nops() {
+        for opcode in [0xca, 0xcb, 0xfe, 0xff] {
+            let cfg = analyze_jvm_control_flow(&[0x00, opcode, 0xb1]);
+            assert!(!cfg.complete, "reserved opcode 0x{opcode:02x} must make CFG incomplete");
+            assert_eq!(cfg.instruction_count, 1, "stop at reserved opcode 0x{opcode:02x}");
+        }
+    }
+
     fn flags_invalid_jvm_branch_targets_without_panicking() {
         let cfg = analyze_jvm_control_flow(&[0xa7, 0x7f, 0xff]);
         assert!(cfg.complete);
