@@ -1599,6 +1599,8 @@ pub struct JvmControlFlowSummary {
     pub backward_edges: Vec<JvmBackEdge>,
     pub branch_edges: Vec<JvmBranchEdge>,
     pub basic_block_edges: Vec<JvmBasicBlockEdge>,
+    pub reachable_basic_block_count: usize,
+    pub unreachable_basic_block_offsets: Vec<usize>,
     pub conditional_branch_count: usize,
     pub switch_count: usize,
     pub invalid_branch_targets: usize,
@@ -2016,12 +2018,45 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
             basic_block_edge_set.insert((block_start, next_block, "fallthrough".to_owned()));
         }
     }
+    // Exception handlers are possible successors of every protected block.
+    for &(protected_start, protected_end, handler) in exception_ranges {
+        if protected_start >= protected_end || protected_end > code.len()
+            || !instruction_boundaries.contains(&protected_start)
+            || !instruction_boundaries.contains(&protected_end)
+            || !instruction_boundaries.contains(&handler)
+            || handler >= code.len()
+        {
+            continue;
+        }
+        for (index, &block_start) in block_starts.iter().enumerate() {
+            let block_end = block_starts.get(index + 1).copied().unwrap_or(code.len());
+            if block_start < protected_end && block_end > protected_start {
+                basic_block_edge_set.insert((block_start, handler, "exception".to_owned()));
+            }
+        }
+    }
     let basic_block_edges = basic_block_edge_set.into_iter().map(|(source_block_offset, target_block_offset, kind)| {
         JvmBasicBlockEdge { source_block_offset, target_block_offset, kind }
     }).collect::<Vec<_>>();
+    // Reachability includes normal, fallthrough, and exceptional successors.
+    let mut reachable = BTreeSet::<usize>::new();
+    if block_starts.first() == Some(&0) {
+        let mut pending = std::collections::VecDeque::from([0usize]);
+        while let Some(block) = pending.pop_front() {
+            if !reachable.insert(block) { continue; }
+            for edge in basic_block_edges.iter().filter(|edge| edge.source_block_offset == block) {
+                if !reachable.contains(&edge.target_block_offset) {
+                    pending.push_back(edge.target_block_offset);
+                }
+            }
+        }
+    }
+    let unreachable_basic_block_offsets = block_starts.iter().copied()
+        .filter(|offset| !reachable.contains(offset)).collect::<Vec<_>>();
+    let reachable_basic_block_count = reachable.len();
     let (max_stack_height, stack_underflow_count, stack_analysis_complete) =
         analyze_linear_jvm_stack_height(code, exception_ranges, pool);
-    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),loop_header_offsets,backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,branch_edges,basic_block_edges,
+    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),loop_header_offsets,backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,branch_edges,basic_block_edges,reachable_basic_block_count,unreachable_basic_block_offsets,
         conditional_branch_count,switch_count,invalid_branch_targets,
         exception_handler_count:exception_ranges.len(),valid_exception_handlers,
         invalid_exception_ranges,exception_edge_count,max_stack_height,stack_underflow_count,
@@ -2923,6 +2958,29 @@ mod tests {
                 && edge.target_block_offset == 0
                 && edge.kind == "unconditional"
         ));
+    }
+
+    #[test]
+    fn reports_reachable_and_unreachable_basic_blocks() {
+        // goto at 0 jumps to return at 4; the nop at 3 is unreachable.
+        let code = [0xa7, 0x00, 0x04, 0x00, 0xb1];
+        let cfg = analyze_jvm_control_flow(&code);
+        assert!(cfg.complete);
+        assert_eq!(cfg.reachable_basic_block_count, 2);
+        assert_eq!(cfg.unreachable_basic_block_offsets, vec![3]);
+    }
+
+    #[test]
+    fn exception_handlers_are_reachability_successors() {
+        // protected nop; return; handler return
+        let code = [0x00, 0xb1, 0xb1];
+        let cfg = analyze_jvm_control_flow_with_exceptions(&code, &[(0, 1, 2)]);
+        assert!(cfg.basic_block_edges.iter().any(|edge|
+            edge.source_block_offset == 0
+                && edge.target_block_offset == 2
+                && edge.kind == "exception"
+        ));
+        assert!(!cfg.unreachable_basic_block_offsets.contains(&2));
     }
 
     #[test]
