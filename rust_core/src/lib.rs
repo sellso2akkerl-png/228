@@ -413,6 +413,9 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
                         reconstruction_lines.push(format!("  NATURAL_LOOP header={:04x} back_edges={:?} body={:?}",
                             loop_info.header_offset,loop_info.back_edge_source_offsets,loop_info.body_block_offsets));
                     }
+                    for operation in &reconstruction.pseudo_operations {
+                        reconstruction_lines.push(format!("  PSEUDO {operation}"));
+                    }
                     for instruction in &reconstruction.instructions {
                         if reconstruction_lines.len()>=150_000 { reconstruction_truncated=true; break; }
                         let targets=if instruction.branch_targets.is_empty(){String::new()}else{format!(" -> {:?}",instruction.branch_targets)};
@@ -519,7 +522,7 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
             break;
         }
         reconstruction_report.push_str(line);
-        reconstruction_report.push('\\n');
+        reconstruction_report.push('\n');
     }
     if reconstruction_truncated {
         reconstruction_report.push_str("\\nREPORT LIMIT REACHED: additional methods/instructions were omitted.\\n");
@@ -2463,6 +2466,7 @@ pub struct JvmReconstructedInstruction {
 #[derive(Debug, Clone, Serialize)]
 pub struct JvmMethodReconstruction {
     pub instructions: Vec<JvmReconstructedInstruction>,
+    pub pseudo_operations: Vec<String>,
     pub basic_blocks: Vec<JvmBasicBlockInfo>,
     pub natural_loops: Vec<JvmNaturalLoop>,
     pub complete: bool,
@@ -2522,7 +2526,10 @@ fn jvm_instruction_length(code: &[u8], pc: usize) -> Option<usize> {
 }
 
 fn reconstruct_jvm_method(code: &[u8], pool: &[CpItem], cfg: &JvmControlFlowSummary) -> JvmMethodReconstruction {
-    let mut instructions=Vec::new();let mut limitations=Vec::new();let mut pc=0usize;let mut complete=cfg.complete;
+    let mut instructions=Vec::new();let mut limitations=Vec::new();let mut pseudo_operations=Vec::new();
+    let mut expression_stack=Vec::<String>::new();
+    let mut local_values=HashMap::<u16,String>::new();
+    let mut pc=0usize;let mut complete=cfg.complete;
     while pc<code.len() {
         let op=code[pc];
         let len=match jvm_instruction_length(code,pc){Some(v)=>v,None=>{complete=false;limitations.push(format!("Не удалось безопасно декодировать инструкцию по смещению {pc}"));break;}};
@@ -2549,6 +2556,64 @@ fn reconstruct_jvm_method(code: &[u8], pool: &[CpItem], cfg: &JvmControlFlowSumm
         if stack_effect_slots.is_none() && !matches!(op,0x00|0xa7|0xa8|0xa9|0xaa|0xab|0xc8|0xc9) {
             limitations.push(format!("Stack effect не моделируется для {} по смещению {pc}",jvm_opcode_name(op)));
         }
+        let local_index=match op {
+            0x15..=0x19|0x36..=0x3a=>raw.first().copied().map(u16::from),
+            0x1a..=0x2d=>Some(((op-0x1a)%4) as u16),
+            0x3b..=0x4e=>Some(((op-0x3b)%4) as u16),
+            _=>None
+        };
+        let local_kind=match op {0x15..=0x1d|0x36..=0x3e=>"int",0x16..=0x21|0x37..=0x42=>"long",0x17..=0x25|0x38..=0x46=>"float",0x18..=0x29|0x39..=0x4a=>"double",0x19..=0x2d|0x3a..=0x4e=>"ref",_=>"value"};
+        match op {
+            0x02..=0x08 => { expression_stack.push(((op as i16)-3).to_string()); }
+            0x10 => { if let Some(v)=raw.first(){expression_stack.push((*v as i8).to_string());} }
+            0x11 => { if raw.len()==2 {expression_stack.push(i16::from_be_bytes([raw[0],raw[1]]).to_string());} }
+            0x01 => expression_stack.push("null".to_owned()),
+            0x1a..=0x2d|0x15..=0x19 => {
+                if let Some(index)=local_index { expression_stack.push(local_values.get(&index).cloned().unwrap_or_else(||format!("local{index}:{local_kind}"))); }
+            }
+            0x3b..=0x4e|0x36..=0x3a => {
+                if let Some(index)=local_index {
+                    let value=expression_stack.pop().unwrap_or_else(||format!("<stack_underflow@{pc}>"));
+                    let name=format!("local{index}");
+                    local_values.insert(index,value.clone());
+                    pseudo_operations.push(format!("{pc:04x}: {name} = {value};"));
+                }
+            }
+            0x60..=0x73|0x7e..=0x83 => {
+                let right=expression_stack.pop().unwrap_or_else(||format!("<unknown@{pc}>"));
+                let left=expression_stack.pop().unwrap_or_else(||format!("<unknown@{pc}>"));
+                let operator=match op {0x60..=0x63=>"+",0x64..=0x67=>"-",0x68..=0x6b=>"*",0x6c..=0x6f=>"/",0x70..=0x73=>"%",0x7e|0x7f=>"&",0x80|0x81=>"|",_=>"^"};
+                expression_stack.push(format!("({left} {operator} {right})"));
+            }
+            0x74..=0x77 => {
+                let value=expression_stack.pop().unwrap_or_else(||format!("<unknown@{pc}>"));
+                expression_stack.push(format!("(-{value})"));
+            }
+            0x84 if raw.len()==2 => {
+                let index=raw[0] as u16; let delta=raw[1] as i8;
+                let old=local_values.get(&index).cloned().unwrap_or_else(||format!("local{index}"));
+                let value=format!("({old} + {delta})");
+                local_values.insert(index,value.clone());
+                pseudo_operations.push(format!("{pc:04x}: local{index} = {value};"));
+            }
+            0xac..=0xb0 => {
+                let value=expression_stack.pop().unwrap_or_else(||format!("<unknown@{pc}>"));
+                pseudo_operations.push(format!("{pc:04x}: return {value};"));
+                expression_stack.clear();
+            }
+            0xb1 => { pseudo_operations.push(format!("{pc:04x}: return;")); expression_stack.clear(); }
+            0x99..=0xa6|0xa7|0xaa|0xab|0xc6|0xc7|0xc8 => {
+                if matches!(op,0x99..=0xa6|0xc6|0xc7) {
+                    let _=expression_stack.pop();
+                    if matches!(op,0x9f..=0xa6) { let _=expression_stack.pop(); }
+                }
+                if !branch_targets.is_empty() {
+                    pseudo_operations.push(format!("{pc:04x}: control_flow {} -> {:?}",jvm_opcode_name(op),branch_targets));
+                }
+                expression_stack.clear();
+            }
+            _=>{}
+        }
         instructions.push(JvmReconstructedInstruction{offset:pc,opcode:op,mnemonic:jvm_opcode_name(op).to_owned(),operands_hex,branch_targets,symbolic_reference,stack_effect_slots});
         pc+=len;
     }
@@ -2557,7 +2622,7 @@ fn reconstruct_jvm_method(code: &[u8], pool: &[CpItem], cfg: &JvmControlFlowSumm
     if !cfg.stack_analysis_complete {limitations.push("Полный анализ operand stack не подтверждён".to_owned());}
     if cfg.exception_handler_count>0 {limitations.push("Области исключений сохранены в CFG, но не преобразованы в try/catch-псевдокод".to_owned());}
     if !cfg.natural_loops.is_empty() {limitations.push("Циклы определены по dominator/back-edge; структурированный Java-код циклов пока не генерируется".to_owned());}
-    JvmMethodReconstruction{instructions,basic_blocks:cfg.basic_blocks.clone(),natural_loops:cfg.natural_loops.clone(),complete,limitations}
+    JvmMethodReconstruction{instructions,pseudo_operations,basic_blocks:cfg.basic_blocks.clone(),natural_loops:cfg.natural_loops.clone(),complete,limitations}
 }
 
 /// Extracts structural class metadata and direct symbolic method references.
@@ -5930,6 +5995,7 @@ mod jvm_reconstruction_ir_tests {
         assert_eq!(report.instructions[0].mnemonic,"iconst_2");
         assert_eq!(report.instructions[2].mnemonic,"iadd");
         assert_eq!(report.instructions[3].mnemonic,"ireturn");
+        assert!(report.pseudo_operations.iter().any(|line|line.contains("return (2 + 3)")));
         assert_eq!(report.instructions[2].offset,2);
         assert_eq!(report.basic_blocks.len(),1);
     }
