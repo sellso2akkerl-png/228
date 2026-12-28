@@ -1976,20 +1976,6 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     }
     backward_branch_edges = backward_edges.len();
     let loop_header_offsets = backward_branch_targets.iter().copied().collect::<Vec<_>>();
-    // Project instruction-level branch edges onto their containing basic blocks.
-    // Every valid branch target is a leader; source instructions belong to the
-    // nearest preceding leader. Deduplicate identical block-to-block edges.
-    let mut basic_block_edge_set = BTreeSet::<(usize, usize, String)>::new();
-    for edge in &branch_edges {
-        let Some(&source_block_offset) = leaders.range(..=edge.source_offset).next_back() else { continue; };
-        let Some(&target_block_offset) = leaders.range(..=edge.target_offset).next_back() else { continue; };
-        if target_block_offset == edge.target_offset {
-            basic_block_edge_set.insert((source_block_offset, target_block_offset, edge.kind.clone()));
-        }
-    }
-    let basic_block_edges = basic_block_edge_set.into_iter().map(|(source_block_offset, target_block_offset, kind)| {
-        JvmBasicBlockEdge { source_block_offset, target_block_offset, kind }
-    }).collect::<Vec<_>>();
     let mut valid_exception_handlers=0usize;
     let mut invalid_exception_ranges=0usize;
     let mut exception_edge_count=0usize;
@@ -2009,6 +1995,30 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
         leaders.insert(handler);
         exception_edge_count += leaders.range(start..end).count();
     }
+    // Project explicit branch edges and implicit sequential execution onto
+    // the final basic-block leaders (including exception-region boundaries).
+    let block_starts = leaders.iter().copied().filter(|offset| *offset < code.len()).collect::<Vec<_>>();
+    let mut basic_block_edge_set = BTreeSet::<(usize, usize, String)>::new();
+    for edge in &branch_edges {
+        let Some(&source_block_offset) = leaders.range(..=edge.source_offset).next_back() else { continue; };
+        if leaders.contains(&edge.target_offset) {
+            basic_block_edge_set.insert((source_block_offset, edge.target_offset, edge.kind.clone()));
+        }
+    }
+    for (index, &block_start) in block_starts.iter().enumerate() {
+        let Some(&next_block) = block_starts.get(index + 1) else { continue; };
+        let block_end = next_block;
+        let Some(&last_instruction) = instruction_boundaries.range(block_start..block_end).next_back() else { continue; };
+        if last_instruction >= code.len() { continue; }
+        let last_op = code[last_instruction];
+        let terminal = matches!(last_op, 0xa7 | 0xa8 | 0xa9 | 0xaa | 0xab | 0xac..=0xb1 | 0xbf | 0xc8 | 0xc9);
+        if !terminal {
+            basic_block_edge_set.insert((block_start, next_block, "fallthrough".to_owned()));
+        }
+    }
+    let basic_block_edges = basic_block_edge_set.into_iter().map(|(source_block_offset, target_block_offset, kind)| {
+        JvmBasicBlockEdge { source_block_offset, target_block_offset, kind }
+    }).collect::<Vec<_>>();
     let (max_stack_height, stack_underflow_count, stack_analysis_complete) =
         analyze_linear_jvm_stack_height(code, exception_ranges, pool);
     JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),loop_header_offsets,backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,branch_edges,basic_block_edges,
@@ -2901,7 +2911,7 @@ mod tests {
         // Block 0 contains a conditional branch at offset 0; its fall-through
         // block begins at 3 and the branch target is also a block leader.
         let code = [0x99, 0x00, 0x07, 0x00, 0xa7, 0xff, 0xfc, 0xb1];
-        let cfg = analyze_jvm_control_flow(&code, &[]);
+        let cfg = analyze_jvm_control_flow(&code);
         assert!(cfg.complete);
         assert!(cfg.basic_block_edges.iter().any(|edge|
             edge.source_block_offset == 0
@@ -2912,6 +2922,25 @@ mod tests {
             edge.source_block_offset == 3
                 && edge.target_block_offset == 0
                 && edge.kind == "unconditional"
+        ));
+    }
+
+    #[test]
+    fn adds_implicit_fallthrough_edges_between_basic_blocks() {
+        // Conditional branch at 0 targets 5; execution can also fall through
+        // to the block beginning at 3. That block then falls through to 5.
+        let code = [0x99, 0x00, 0x05, 0x00, 0x00, 0xb1];
+        let cfg = analyze_jvm_control_flow(&code);
+        assert!(cfg.complete);
+        assert!(cfg.basic_block_edges.iter().any(|edge|
+            edge.source_block_offset == 0
+                && edge.target_block_offset == 3
+                && edge.kind == "fallthrough"
+        ));
+        assert!(cfg.basic_block_edges.iter().any(|edge|
+            edge.source_block_offset == 3
+                && edge.target_block_offset == 5
+                && edge.kind == "fallthrough"
         ));
     }
 
