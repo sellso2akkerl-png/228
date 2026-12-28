@@ -205,6 +205,32 @@ jobs:
       - name: Build APK
         run: gradle assembleDebug
 
+      - name: Verify APK native runtime and launch payload
+        run: |
+          python3 - <<'PY'
+          import zipfile
+
+          apk = "app/build/outputs/apk/debug/app-debug.apk"
+          required_abis = {"arm64-v8a", "armeabi-v7a", "x86_64"}
+          with zipfile.ZipFile(apk) as package:
+              names = set(package.namelist())
+              if "classes.dex" not in names:
+                  raise SystemExit("APK has no classes.dex")
+              for abi in sorted(required_abis):
+                  library = f"lib/{abi}/libbebebe_x_core.so"
+                  if library not in names:
+                      raise SystemExit(f"Missing Rust JNI library: {library}")
+              print("Verified: DEX and Rust JNI libraries are packaged for all configured ABIs")
+          PY
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "/tmp/bebebe-apk-check/$abi"
+            unzip -p "app/build/outputs/apk/debug/app-debug.apk" "lib/$abi/libbebebe_x_core.so" > "/tmp/bebebe-apk-check/$abi/libbebebe_x_core.so"
+            readelf -Ws "/tmp/bebebe-apk-check/$abi/libbebebe_x_core.so" | grep -q 'Java_com_bebebe_x_RustBridge_nativeVersion' || {
+              echo "Rust JNI entrypoint missing for $abi"
+              exit 1
+            }
+          done
+
       - name: Verify packaged Android API archive in APK
         run: |
           python3 - <<'PY'

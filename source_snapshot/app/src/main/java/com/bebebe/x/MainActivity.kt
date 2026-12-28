@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var progressEta: TextView
     private var taskStartedAtMs: Long = 0L
     private var selectedProcessingMode = 3
+    private val archiveProcessing = AtomicBoolean(false)
     private var currentStageCount = 4
 
     private var resultDir: File? = null
@@ -597,10 +598,19 @@ class MainActivity : Activity() {
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
                 val crashFile = File(filesDir, "bebebe_crash_log.txt")
+                // Keep diagnostics bounded so repeated crashes cannot consume app storage.
+                if (crashFile.length() > 512L * 1024L) {
+                    val previousFile = File(filesDir, "bebebe_crash_log_previous.txt")
+                    if (previousFile.exists()) previousFile.delete()
+                    if (!crashFile.renameTo(previousFile)) crashFile.delete()
+                }
+                val trace = runCatching { throwable.stackTraceToString() }
+                    .getOrDefault(throwable.javaClass.name)
+                    .take(128 * 1024)
                 crashFile.appendText(
                     "\n=== APP CRASH ===\n" +
                     "time=${java.util.Date()}\nthread=${thread.name}\n" +
-                    throwable.stackTraceToString() + "\n"
+                    trace + "\n"
                 )
             } catch (_: Throwable) { }
             previous?.uncaughtException(thread, throwable)
@@ -630,10 +640,14 @@ class MainActivity : Activity() {
         Thread {
             try {
                 val file = File(filesDir, "bebebe_crash_log.txt")
-                val content = if (file.isFile) readTextThroughRust(file)
+                // Crash export must still work when the native library itself failed to load.
+                val content = if (file.isFile) file.readText()
                     else "Журнал аварийного завершения пока пуст."
+                val previousFile = File(filesDir, "bebebe_crash_log_previous.txt")
+                val previousContent = if (previousFile.isFile) previousFile.readText() else ""
+                val exportContent = listOf(previousContent, content).filter { it.isNotBlank() }.joinToString("\n\n")
                 contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
-                    it.write(content)
+                    it.write(exportContent)
                 } ?: error("Не удалось открыть файл для записи")
                 runOnUiThread {
                     setStatus("Журнал вылета сохранён")
@@ -733,11 +747,17 @@ class MainActivity : Activity() {
     }
 
     private fun processArchive(uri: Uri) {
+        if (!archiveProcessing.compareAndSet(false, true)) {
+            showResult("Обработка уже выполняется. Дождись завершения текущего анализа перед запуском следующего.")
+            return
+        }
+        // Freeze the selected mode for this run; UI changes must not alter an active job.
+        val processingMode = selectedProcessingMode
         Thread {
             try {
                 taskStartedAtMs = System.currentTimeMillis()
-                val runVineflower = selectedProcessingMode == 1 || selectedProcessingMode == 3
-                val runProcyon = selectedProcessingMode == 2 || selectedProcessingMode == 3
+                val runVineflower = processingMode == 1 || processingMode == 3
+                val runProcyon = processingMode == 2 || processingMode == 3
                 val runFullAnalysis = runVineflower && runProcyon
                 val optionalEngineCount = (if (runVineflower) 1 else 0) + (if (runProcyon) 1 else 0)
                 val asmStage = 3 + optionalEngineCount
@@ -1300,7 +1320,7 @@ class MainActivity : Activity() {
                     Ошибок CFR: $errors
 
                     Java от Vineflower: $vineflowerCount
-                    Режим: ${listOf("Быстрый", "Vineflower отдельно", "Procyon отдельно", "Полный анализ")[selectedProcessingMode]}
+                    Режим: ${listOf("Быстрый", "Vineflower отдельно", "Procyon отдельно", "Полный анализ")[processingMode]}
                     Ошибок Vineflower: $vineflowerErrors
                     Java от Procyon: $procyonCount
                     Ошибок Procyon: $procyonErrors
@@ -1326,6 +1346,8 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 setStatus("Ошибка обработки")
                 showResult("Ошибка: ${e.message}")
+            } finally {
+                archiveProcessing.set(false)
             }
         }.start()
     }
