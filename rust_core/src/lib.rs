@@ -1353,17 +1353,21 @@ pub fn write_decompiler_java(root:&Path,engine:&str,class_name:&str,source:&str)
 pub fn copy_decompiler_fallback(root:&Path,relative:&str)->Result<String,String>{
     if !is_safe_archive_path(relative){return Err("Unsafe fallback Java path".to_owned());}
     let root=root.canonicalize().map_err(|e|e.to_string())?;
-    let mut source=None;
+    let mut source:Option<(i64,PathBuf)>=None;
     for dir in ["decompiled_vineflower","decompiled"]{
-        let candidate=root.join(dir).join(relative);
-        if candidate.is_file(){
-            let canonical=candidate.canonicalize().map_err(|e|e.to_string())?;
-            if canonical.starts_with(&root.join(dir).canonicalize().map_err(|e|e.to_string())?){
-                source=Some(canonical);break;
-            }
+        let base=root.join(dir);
+        let candidate=base.join(relative);
+        if !candidate.is_file(){continue;}
+        let canonical=candidate.canonicalize().map_err(|e|e.to_string())?;
+        if !canonical.starts_with(&base.canonicalize().map_err(|e|e.to_string())?){continue;}
+        // Prefer the structurally stronger available Java result instead of always
+        // choosing Vineflower merely because its directory exists.
+        let score=match decompiler_quality_score(&canonical){Ok(value)=>value,Err(_)=>continue};
+        if source.as_ref().map(|(best,_)|score>*best).unwrap_or(true){
+            source=Some((score,canonical));
         }
     }
-    let source=source.ok_or("No fallback Java source found")?;
+    let source=source.map(|(_,path)|path).ok_or("No valid fallback Java source found")?;
     let base=root.join("decompiled_procyon");fs::create_dir_all(&base).map_err(|e|e.to_string())?;
     let output=base.join(relative);
     let parent=output.parent().ok_or("Missing fallback output parent")?;
