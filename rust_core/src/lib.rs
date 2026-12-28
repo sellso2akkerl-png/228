@@ -823,6 +823,19 @@ fn java_mask_string_literals(source:&str)->String{
     let mut masked=bytes.to_vec();
     let mut i=0usize;
     while i<bytes.len(){
+        // Comments are kept intact so explicit decompiler diagnostics remain
+        // searchable. Their quotes must not start a string literal.
+        if i+1<bytes.len()&&bytes[i]==b'/'&&bytes[i+1]==b'/' {
+            i+=2;
+            while i<bytes.len()&&bytes[i]!=b'\n'&&bytes[i]!=b'\r'{i+=1;}
+            continue;
+        }
+        if i+1<bytes.len()&&bytes[i]==b'/'&&bytes[i+1]==b'*' {
+            i+=2;
+            while i+1<bytes.len()&&!(bytes[i]==b'*'&&bytes[i+1]==b'/'){i+=1;}
+            i=(i+2).min(bytes.len());
+            continue;
+        }
         if bytes[i]==b'"' {
             let text_block=i+2<bytes.len()&&bytes[i+1]==b'"'&&bytes[i+2]==b'"';
             let delimiter=if text_block{3}else{1};
@@ -830,9 +843,6 @@ fn java_mask_string_literals(source:&str)->String{
             i+=delimiter;
             while i<bytes.len(){
                 if bytes[i]==b'\\' {
-                    // Escaped quotes do not terminate a literal.
-                    masked[i]=b' ';
-                    if i+1<bytes.len(){masked[i+1]=if bytes[i+1]==b'\n'{b'\n'}else{b' '};}
                     i=(i+2).min(bytes.len());
                     continue;
                 }
@@ -840,15 +850,17 @@ fn java_mask_string_literals(source:&str)->String{
                     i+2<bytes.len()&&bytes[i]==b'"'&&bytes[i+1]==b'"'&&bytes[i+2]==b'"'
                 } else {bytes[i]==b'"'};
                 if closes {i+=delimiter;break;}
+                if !text_block&&(bytes[i]==b'\n'||bytes[i]==b'\r'){break;}
                 i+=1;
             }
             for byte in &mut masked[start..i]{if *byte!=b'\n'&&*byte!=b'\r'{*byte=b' ';}}
-        } else if bytes[i]==b'\\'' {
+        } else if bytes[i]==b'\'' {
             let start=i;
             i+=1;
             while i<bytes.len(){
                 if bytes[i]==b'\\' {i=(i+2).min(bytes.len());continue;}
-                if bytes[i]==b'\\'' {i+=1;break;}
+                if bytes[i]==b'\'' {i+=1;break;}
+                if bytes[i]==b'\n'||bytes[i]==b'\r'{break;}
                 i+=1;
             }
             for byte in &mut masked[start..i]{if *byte!=b'\n'&&*byte!=b'\r'{*byte=b' ';}}
@@ -856,7 +868,6 @@ fn java_mask_string_literals(source:&str)->String{
     }
     String::from_utf8_lossy(&masked).into_owned()
 }
-
 fn java_decompiler_placeholder_count(source:&str)->usize{
     let lower=java_mask_string_literals(source).to_ascii_lowercase();
     [
@@ -5348,11 +5359,12 @@ mod decompiler_quality_signal_tests {
                 String block = """
                     throw new UnsupportedOperationException()
                     """;
-                // JADX ERROR: could not be decompiled
+                // Quote " must not hide this: Could not be decompiled
+                /* Quote " must not hide this: error decompiling */
                 void run() { throw new UnsupportedOperationException(); }
             }
         "#;
-        assert_eq!(java_decompiler_placeholder_count(source), 2);
+        assert_eq!(java_decompiler_placeholder_count(source), 3);
     }
 }
 
