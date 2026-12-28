@@ -1937,9 +1937,25 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     for target in pending_branch_targets {
         if !instruction_boundaries.contains(&target) { invalid_branch_targets += 1; }
     }
-    backward_branch_targets.retain(|target| instruction_boundaries.contains(target));
-    let loop_header_offsets = backward_branch_targets.iter().copied().collect::<Vec<_>>();
+    // Count only edges whose destinations are real instruction boundaries.
+    // A numerically in-range branch can still land inside another instruction's
+    // operands and must not be reported as a valid loop/back edge.
     backward_edges.retain(|edge| instruction_boundaries.contains(&edge.target_offset));
+    backward_branch_targets.clear();
+    backward_conditional_branch_edges = 0;
+    backward_unconditional_branch_edges = 0;
+    backward_switch_edges = 0;
+    for edge in &backward_edges {
+        backward_branch_targets.insert(edge.target_offset);
+        match edge.kind.as_str() {
+            "conditional" => backward_conditional_branch_edges += 1,
+            "unconditional" => backward_unconditional_branch_edges += 1,
+            "switch" => backward_switch_edges += 1,
+            _ => {}
+        }
+    }
+    backward_branch_edges = backward_edges.len();
+    let loop_header_offsets = backward_branch_targets.iter().copied().collect::<Vec<_>>();
     let mut valid_exception_handlers=0usize;
     let mut invalid_exception_ranges=0usize;
     let mut exception_edge_count=0usize;
@@ -2818,6 +2834,18 @@ mod tests {
         assert_eq!(conditional.backward_conditional_branch_edges, 1);
         assert_eq!(conditional.backward_unconditional_branch_edges, 0);
         assert_eq!(conditional.backward_switch_edges, 0);
+    }
+
+    #[test]
+    fn excludes_backward_branches_that_land_inside_instruction_operands() {
+        // bipush occupies offsets 0..=1; goto at 2 targets offset 1,
+        // which is an operand byte rather than an instruction boundary.
+        let cfg = analyze_jvm_control_flow(&[0x10, 0x01, 0xa7, 0xff, 0xff, 0xb1]);
+        assert_eq!(cfg.invalid_branch_targets, 1);
+        assert_eq!(cfg.backward_branch_edges, 0);
+        assert_eq!(cfg.backward_unconditional_branch_edges, 0);
+        assert!(cfg.backward_edges.is_empty());
+        assert!(cfg.loop_header_offsets.is_empty());
     }
 
     #[test]
