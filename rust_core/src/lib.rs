@@ -1586,6 +1586,22 @@ pub struct JvmBasicBlockEdge {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct JvmBasicBlockInfo {
+    pub start_offset: usize,
+    pub end_offset: usize,
+    pub reachable: bool,
+    pub predecessor_offsets: Vec<usize>,
+    pub successor_offsets: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct JvmNaturalLoop {
+    pub header_offset: usize,
+    pub back_edge_source_offsets: Vec<usize>,
+    pub body_block_offsets: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct JvmControlFlowSummary {
     pub instruction_count: usize,
     pub basic_block_count: usize,
@@ -1599,6 +1615,8 @@ pub struct JvmControlFlowSummary {
     pub backward_edges: Vec<JvmBackEdge>,
     pub branch_edges: Vec<JvmBranchEdge>,
     pub basic_block_edges: Vec<JvmBasicBlockEdge>,
+    pub basic_blocks: Vec<JvmBasicBlockInfo>,
+    pub natural_loops: Vec<JvmNaturalLoop>,
     pub reachable_basic_block_count: usize,
     pub unreachable_basic_block_offsets: Vec<usize>,
     pub conditional_branch_count: usize,
@@ -2054,9 +2072,104 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     let unreachable_basic_block_offsets = block_starts.iter().copied()
         .filter(|offset| !reachable.contains(offset)).collect::<Vec<_>>();
     let reachable_basic_block_count = reachable.len();
+
+    // Build predecessor/successor indexes for every basic block.
+    let mut successors = BTreeMap::<usize, BTreeSet<usize>>::new();
+    let mut predecessors = BTreeMap::<usize, BTreeSet<usize>>::new();
+    for &block in &block_starts {
+        successors.entry(block).or_default();
+        predecessors.entry(block).or_default();
+    }
+    for edge in &basic_block_edges {
+        successors.entry(edge.source_block_offset).or_default().insert(edge.target_block_offset);
+        predecessors.entry(edge.target_block_offset).or_default().insert(edge.source_block_offset);
+    }
+
+    // Iterative dominator computation over reachable blocks.
+    let entry = block_starts.first().copied();
+    let mut dominators = BTreeMap::<usize, BTreeSet<usize>>::new();
+    for &block in &reachable {
+        dominators.insert(block, if Some(block) == entry {
+            BTreeSet::from([block])
+        } else {
+            reachable.clone()
+        });
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &block in &block_starts {
+            if !reachable.contains(&block) || Some(block) == entry { continue; }
+            let preds = predecessors.get(&block).cloned().unwrap_or_default()
+                .into_iter().filter(|pred| reachable.contains(pred)).collect::<Vec<_>>();
+            let mut next = if let Some(first) = preds.first() {
+                dominators.get(first).cloned().unwrap_or_default()
+            } else {
+                BTreeSet::new()
+            };
+            for pred in preds.iter().skip(1) {
+                if let Some(pred_dom) = dominators.get(pred) {
+                    next = next.intersection(pred_dom).copied().collect();
+                } else {
+                    next.clear();
+                }
+            }
+            next.insert(block);
+            if dominators.get(&block) != Some(&next) {
+                dominators.insert(block, next);
+                changed = true;
+            }
+        }
+    }
+
+    // A natural-loop back edge targets a block that dominates its source.
+    let mut loops_by_header = BTreeMap::<usize, (BTreeSet<usize>, BTreeSet<usize>)>::new();
+    for edge in &basic_block_edges {
+        if !reachable.contains(&edge.source_block_offset)
+            || !reachable.contains(&edge.target_block_offset)
+            || !dominators.get(&edge.source_block_offset)
+                .map(|set| set.contains(&edge.target_block_offset)).unwrap_or(false)
+        {
+            continue;
+        }
+        let header = edge.target_block_offset;
+        let source = edge.source_block_offset;
+        let entry_loop = loops_by_header.entry(header).or_insert_with(|| (BTreeSet::new(), BTreeSet::from([header])));
+        entry_loop.0.insert(source);
+        let mut pending = vec![source];
+        while let Some(node) = pending.pop() {
+            if !entry_loop.1.insert(node) { continue; }
+            if node != header {
+                for pred in predecessors.get(&node).into_iter().flatten() {
+                    if reachable.contains(pred) && !entry_loop.1.contains(pred) {
+                        pending.push(*pred);
+                    }
+                }
+            }
+        }
+    }
+    let natural_loops = loops_by_header.into_iter().map(|(header_offset, (back_edge_sources, body))| {
+        JvmNaturalLoop {
+            header_offset,
+            back_edge_source_offsets: back_edge_sources.into_iter().collect(),
+            body_block_offsets: body.into_iter().collect(),
+        }
+    }).collect::<Vec<_>>();
+
+    let basic_blocks = block_starts.iter().enumerate().map(|(index, &start_offset)| {
+        let end_offset = block_starts.get(index + 1).copied().unwrap_or(code.len());
+        JvmBasicBlockInfo {
+            start_offset,
+            end_offset,
+            reachable: reachable.contains(&start_offset),
+            predecessor_offsets: predecessors.get(&start_offset).into_iter().flatten().copied().collect(),
+            successor_offsets: successors.get(&start_offset).into_iter().flatten().copied().collect(),
+        }
+    }).collect::<Vec<_>>();
+
     let (max_stack_height, stack_underflow_count, stack_analysis_complete) =
         analyze_linear_jvm_stack_height(code, exception_ranges, pool);
-    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),loop_header_offsets,backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,branch_edges,basic_block_edges,reachable_basic_block_count,unreachable_basic_block_offsets,
+    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),loop_header_offsets,backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,branch_edges,basic_block_edges,basic_blocks,natural_loops,reachable_basic_block_count,unreachable_basic_block_offsets,
         conditional_branch_count,switch_count,invalid_branch_targets,
         exception_handler_count:exception_ranges.len(),valid_exception_handlers,
         invalid_exception_ranges,exception_edge_count,max_stack_height,stack_underflow_count,
@@ -2958,6 +3071,20 @@ mod tests {
                 && edge.target_block_offset == 0
                 && edge.kind == "unconditional"
         ));
+    }
+
+    #[test]
+    fn builds_basic_block_indexes_and_detects_natural_loop() {
+        // entry: goto header(3); body: nop; ifeq header; return
+        let code = [0xa7, 0x00, 0x03, 0x00, 0x99, 0xff, 0xff, 0xb1];
+        let cfg = analyze_jvm_control_flow(&code);
+        assert!(cfg.complete);
+        assert!(cfg.basic_blocks.iter().any(|block|
+            block.start_offset == 3 && block.successor_offsets.contains(&3)
+        ));
+        assert_eq!(cfg.natural_loops.len(), 1);
+        assert_eq!(cfg.natural_loops[0].header_offset, 3);
+        assert!(cfg.natural_loops[0].body_block_offsets.contains(&3));
     }
 
     #[test]
