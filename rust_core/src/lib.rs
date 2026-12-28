@@ -870,7 +870,9 @@ fn java_mask_string_literals(source:&str)->String{
 }
 fn java_decompiler_placeholder_count(source:&str)->usize{
     let lower=java_mask_string_literals(source).to_ascii_lowercase();
-    [
+    let explicit_runtime_stub=source.to_ascii_lowercase()
+        .match_indices("throw new runtimeexception(\"decompilation").count();
+    let marker_count=[
         "decompilation failed",
         "failed to decompile",
         "could not be decompiled",
@@ -878,10 +880,10 @@ fn java_decompiler_placeholder_count(source:&str)->usize{
         "unresolved compilation problem",
         "method body not available",
         "throw new unsupportedoperationexception",
-        "throw new runtimeexception(",
         "/* jadx error */",
         "/* error */",
-    ].iter().map(|term|lower.match_indices(term).count()).sum()
+    ].iter().map(|term|lower.match_indices(term).count()).sum::<usize>();
+    marker_count+explicit_runtime_stub
 }
 
 fn decompiler_quality_score(path:&Path)->Result<i64,String>{
