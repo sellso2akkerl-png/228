@@ -1579,6 +1579,13 @@ pub struct JvmBranchEdge {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct JvmBasicBlockEdge {
+    pub source_block_offset: usize,
+    pub target_block_offset: usize,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct JvmControlFlowSummary {
     pub instruction_count: usize,
     pub basic_block_count: usize,
@@ -1591,6 +1598,7 @@ pub struct JvmControlFlowSummary {
     pub backward_switch_edges: usize,
     pub backward_edges: Vec<JvmBackEdge>,
     pub branch_edges: Vec<JvmBranchEdge>,
+    pub basic_block_edges: Vec<JvmBasicBlockEdge>,
     pub conditional_branch_count: usize,
     pub switch_count: usize,
     pub invalid_branch_targets: usize,
@@ -1968,6 +1976,20 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     }
     backward_branch_edges = backward_edges.len();
     let loop_header_offsets = backward_branch_targets.iter().copied().collect::<Vec<_>>();
+    // Project instruction-level branch edges onto their containing basic blocks.
+    // Every valid branch target is a leader; source instructions belong to the
+    // nearest preceding leader. Deduplicate identical block-to-block edges.
+    let mut basic_block_edge_set = BTreeSet::<(usize, usize, String)>::new();
+    for edge in &branch_edges {
+        let Some(&source_block_offset) = leaders.range(..=edge.source_offset).next_back() else { continue; };
+        let Some(&target_block_offset) = leaders.range(..=edge.target_offset).next_back() else { continue; };
+        if target_block_offset == edge.target_offset {
+            basic_block_edge_set.insert((source_block_offset, target_block_offset, edge.kind.clone()));
+        }
+    }
+    let basic_block_edges = basic_block_edge_set.into_iter().map(|(source_block_offset, target_block_offset, kind)| {
+        JvmBasicBlockEdge { source_block_offset, target_block_offset, kind }
+    }).collect::<Vec<_>>();
     let mut valid_exception_handlers=0usize;
     let mut invalid_exception_ranges=0usize;
     let mut exception_edge_count=0usize;
@@ -1989,7 +2011,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     }
     let (max_stack_height, stack_underflow_count, stack_analysis_complete) =
         analyze_linear_jvm_stack_height(code, exception_ranges, pool);
-    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),loop_header_offsets,backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,branch_edges,
+    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),loop_header_offsets,backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,branch_edges,basic_block_edges,
         conditional_branch_count,switch_count,invalid_branch_targets,
         exception_handler_count:exception_ranges.len(),valid_exception_handlers,
         invalid_exception_ranges,exception_edge_count,max_stack_height,stack_underflow_count,
@@ -2872,6 +2894,25 @@ mod tests {
         assert_eq!(cfg.backward_unconditional_branch_edges, 0);
         assert!(cfg.backward_edges.is_empty());
         assert!(cfg.loop_header_offsets.is_empty());
+    }
+
+    #[test]
+    fn projects_branch_edges_to_basic_blocks() {
+        // Block 0 contains a conditional branch at offset 0; its fall-through
+        // block begins at 3 and the branch target is also a block leader.
+        let code = [0x99, 0x00, 0x06, 0x00, 0xa7, 0xff, 0xfc, 0xb1];
+        let cfg = analyze_jvm_control_flow(&code, &[]);
+        assert!(cfg.complete);
+        assert!(cfg.basic_block_edges.iter().any(|edge|
+            edge.source_block_offset == 0
+                && edge.target_block_offset == 6
+                && edge.kind == "conditional"
+        ));
+        assert!(cfg.basic_block_edges.iter().any(|edge|
+            edge.source_block_offset == 4
+                && edge.target_block_offset == 0
+                && edge.kind == "unconditional"
+        ));
     }
 
     #[test]
