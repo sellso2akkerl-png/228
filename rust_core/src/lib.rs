@@ -1643,6 +1643,7 @@ pub struct ClassMethodInfo {
     pub declared_exceptions: Vec<String>,
     pub invocations: Vec<ClassMethodReference>,
     pub control_flow: Option<JvmControlFlowSummary>,
+    pub reconstruction: Option<JvmMethodReconstruction>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2397,6 +2398,121 @@ fn cp_class_name(pool: &[CpItem], index: u16) -> Result<String, String> {
     }
 }
 
+
+/// A conservative, lossless-enough instruction IR for JVM methods. This is
+/// deliberately distinct from Java source reconstruction: unresolved or
+/// unsupported semantics remain explicit rather than being guessed.
+#[derive(Debug, Clone, Serialize)]
+pub struct JvmReconstructedInstruction {
+    pub offset: usize,
+    pub opcode: u8,
+    pub mnemonic: String,
+    pub operands_hex: String,
+    pub branch_targets: Vec<usize>,
+    pub symbolic_reference: Option<String>,
+    pub stack_effect_slots: Option<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct JvmMethodReconstruction {
+    pub instructions: Vec<JvmReconstructedInstruction>,
+    pub basic_blocks: Vec<JvmBasicBlockInfo>,
+    pub natural_loops: Vec<JvmNaturalLoop>,
+    pub complete: bool,
+    pub limitations: Vec<String>,
+}
+
+fn jvm_opcode_name(op: u8) -> &'static str {
+    match op {
+        0x00=>"nop",0x01=>"aconst_null",0x02=>"iconst_m1",0x03=>"iconst_0",0x04=>"iconst_1",
+        0x05=>"iconst_2",0x06=>"iconst_3",0x07=>"iconst_4",0x08=>"iconst_5",0x09=>"lconst_0",
+        0x0a=>"lconst_1",0x0b=>"fconst_0",0x0c=>"fconst_1",0x0d=>"fconst_2",0x0e=>"dconst_0",
+        0x0f=>"dconst_1",0x10=>"bipush",0x11=>"sipush",0x12=>"ldc",0x13=>"ldc_w",0x14=>"ldc2_w",
+        0x15=>"iload",0x16=>"lload",0x17=>"fload",0x18=>"dload",0x19=>"aload",
+        0x2e=>"iaload",0x2f=>"laload",0x30=>"faload",0x31=>"daload",0x32=>"aaload",
+        0x33=>"baload",0x34=>"caload",0x35=>"saload",
+        0x36=>"istore",0x37=>"lstore",0x38=>"fstore",0x39=>"dstore",0x3a=>"astore",
+        0x4f=>"iastore",0x50=>"lastore",0x51=>"fastore",0x52=>"dastore",0x53=>"aastore",
+        0x54=>"bastore",0x55=>"castore",0x56=>"sastore",0x57=>"pop",0x58=>"pop2",
+        0x59=>"dup",0x5a=>"dup_x1",0x5b=>"dup_x2",0x5c=>"dup2",0x5d=>"dup2_x1",
+        0x5e=>"dup2_x2",0x5f=>"swap",0x60=>"iadd",0x61=>"ladd",0x62=>"fadd",0x63=>"dadd",
+        0x64=>"isub",0x65=>"lsub",0x66=>"fsub",0x67=>"dsub",0x68=>"imul",0x69=>"lmul",
+        0x6a=>"fmul",0x6b=>"dmul",0x6c=>"idiv",0x6d=>"ldiv",0x6e=>"fdiv",0x6f=>"ddiv",
+        0x70=>"irem",0x71=>"lrem",0x72=>"frem",0x73=>"drem",0x74=>"ineg",0x75=>"lneg",
+        0x76=>"fneg",0x77=>"dneg",0x78=>"ishl",0x79=>"lshl",0x7a=>"ishr",0x7b=>"lshr",
+        0x7c=>"iushr",0x7d=>"lushr",0x7e=>"iand",0x7f=>"land",0x80=>"ior",0x81=>"lor",
+        0x82=>"ixor",0x83=>"lxor",0x84=>"iinc",0x85=>"i2l",0x86=>"i2f",0x87=>"i2d",
+        0x88=>"l2i",0x89=>"l2f",0x8a=>"l2d",0x8b=>"f2i",0x8c=>"f2l",0x8d=>"f2d",
+        0x8e=>"d2i",0x8f=>"d2l",0x90=>"d2f",0x91=>"i2b",0x92=>"i2c",0x93=>"i2s",
+        0x94=>"lcmp",0x95=>"fcmpl",0x96=>"fcmpg",0x97=>"dcmpl",0x98=>"dcmpg",
+        0x99=>"ifeq",0x9a=>"ifne",0x9b=>"iflt",0x9c=>"ifge",0x9d=>"ifgt",0x9e=>"ifle",
+        0x9f=>"if_icmpeq",0xa0=>"if_icmpne",0xa1=>"if_icmplt",0xa2=>"if_icmpge",
+        0xa3=>"if_icmpgt",0xa4=>"if_icmple",0xa5=>"if_acmpeq",0xa6=>"if_acmpne",
+        0xa7=>"goto",0xa8=>"jsr",0xa9=>"ret",0xaa=>"tableswitch",0xab=>"lookupswitch",
+        0xac=>"ireturn",0xad=>"lreturn",0xae=>"freturn",0xaf=>"dreturn",0xb0=>"areturn",
+        0xb1=>"return",0xb2=>"getstatic",0xb3=>"putstatic",0xb4=>"getfield",0xb5=>"putfield",
+        0xb6=>"invokevirtual",0xb7=>"invokespecial",0xb8=>"invokestatic",0xb9=>"invokeinterface",
+        0xba=>"invokedynamic",0xbb=>"new",0xbc=>"newarray",0xbd=>"anewarray",0xbe=>"arraylength",
+        0xbf=>"athrow",0xc0=>"checkcast",0xc1=>"instanceof",0xc2=>"monitorenter",0xc3=>"monitorexit",
+        0xc4=>"wide",0xc5=>"multianewarray",0xc6=>"ifnull",0xc7=>"ifnonnull",0xc8=>"goto_w",0xc9=>"jsr_w",
+        _=>"reserved_or_unknown"
+    }
+}
+
+fn jvm_instruction_length(code: &[u8], pc: usize) -> Option<usize> {
+    let op=*code.get(pc)?;
+    let len=match op {
+        0x10|0x12|0x15..=0x19|0x36..=0x3a|0xa9|0xbc=>2,
+        0x11|0x13|0x14|0x84|0x99..=0xa8|0xb2..=0xb8|0xbb|0xbd|0xc0|0xc1|0xc6|0xc7=>3,
+        0xb9|0xba|0xc8|0xc9=>5,0xc5=>4,
+        0xc4=>{let next=*code.get(pc+1)?;if next==0x84{6}else if (0x15..=0x19).contains(&next)||(0x36..=0x3a).contains(&next)||next==0xa9{4}else{return None;}},
+        0xaa=>{let pad=(4-((pc+1)%4))%4;let b=pc+1+pad;if b.checked_add(12)?>code.len(){return None;}let low=i32::from_be_bytes(code[b+4..b+8].try_into().ok()?) as i64;let high=i32::from_be_bytes(code[b+8..b+12].try_into().ok()?) as i64;let n=high-low+1;if n<0||n>65536{return None;}1+pad+12+(n as usize)*4},
+        0xab=>{let pad=(4-((pc+1)%4))%4;let b=pc+1+pad;if b.checked_add(8)?>code.len(){return None;}let n=i32::from_be_bytes(code[b+4..b+8].try_into().ok()?);if n<0||n>65536{return None;}1+pad+8+(n as usize)*8},
+        0x00..=0x0f|0x1a..=0x2d|0x3b..=0x4e|0x57..=0x83|0x85..=0x98|0xac..=0xb1|0xbe..=0xbf|0xc2..=0xc3=>1,
+        _=>return None,
+    };
+    if pc.checked_add(len)?<=code.len(){Some(len)}else{None}
+}
+
+fn reconstruct_jvm_method(code: &[u8], pool: &[CpItem], cfg: &JvmControlFlowSummary) -> JvmMethodReconstruction {
+    let mut instructions=Vec::new();let mut limitations=Vec::new();let mut pc=0usize;let mut complete=cfg.complete;
+    while pc<code.len() {
+        let op=code[pc];
+        let len=match jvm_instruction_length(code,pc){Some(v)=>v,None=>{complete=false;limitations.push(format!("Не удалось безопасно декодировать инструкцию по смещению {pc}"));break;}};
+        let raw=&code[pc+1..pc+len];
+        let operands_hex=raw.iter().map(|b|format!("{b:02x}")).collect::<Vec<_>>().join(" ");
+        let mut branch_targets=cfg.branch_edges.iter().filter(|e|e.source_offset==pc).map(|e|e.target_offset).collect::<Vec<_>>();
+        branch_targets.sort_unstable();branch_targets.dedup();
+        let cp_index=match op{0x12=>raw.first().copied().map(u16::from),0x13|0x14|0xb2..=0xba|0xbb|0xbd|0xc0|0xc1|0xc5=>raw.get(0..2).map(|v|u16::from_be_bytes([v[0],v[1]])),_=>None};
+        let symbolic_reference=cp_index.and_then(|idx|{
+            if matches!(op,0xb6..=0xba){resolve_invocation(pool,idx).map(|r|format!("{}#{}{}",r.owner,r.name,r.descriptor))}
+            else if matches!(op,0xb2..=0xb5){match pool.get(idx as usize){Some(CpItem::Ref(_,owner,nat))=>{let o=cp_class_name(pool,*owner).ok()?;if let Some(CpItem::NameAndType(n,d))=pool.get(*nat as usize){Some(format!("{}#{}:{}",o,cp_utf8(pool,*n).ok()?,cp_utf8(pool,*d).ok()?))}else{None}},_=>None}}
+            else if matches!(op,0xbb|0xbd|0xc0|0xc1){cp_class_name(pool,idx).ok()}else{None}
+        });
+        let stack_effect_slots=match op {
+            0x01..=0x08|0x0b..=0x0d|0x10..=0x13|0x15..=0x19|0x1a..=0x2d|0xbb|0xbd=>Some((0,1)),
+            0x09..=0x0a|0x0e..=0x0f|0x14=>Some((0,2)),
+            0x36..=0x3a|0x3b..=0x4e|0x57|0xac|0xae|0xb0|0xbf=>Some((1,0)),
+            0x58|0xad|0xaf=>Some((2,0)),0x60..=0x83=>Some((2,1)),
+            0xb1=>Some((0,0)),0xb2=>Some((0,1)),0xb3=>Some((1,0)),
+            0xb4=>Some((1,1)),0xb5=>Some((2,0)),0xc6|0xc7=>Some((1,0)),
+            0x99..=0x9e=>Some((1,0)),0x9f..=0xa6=>Some((2,0)),
+            _=>None
+        };
+        if stack_effect_slots.is_none() && !matches!(op,0x00|0xa7|0xa8|0xa9|0xaa|0xab|0xc8|0xc9) {
+            limitations.push(format!("Stack effect не моделируется для {} по смещению {pc}",jvm_opcode_name(op)));
+        }
+        instructions.push(JvmReconstructedInstruction{offset:pc,opcode:op,mnemonic:jvm_opcode_name(op).to_owned(),operands_hex,branch_targets,symbolic_reference,stack_effect_slots});
+        pc+=len;
+    }
+    if instructions.len()>100_000 {instructions.truncate(100_000);complete=false;limitations.push("Достигнут лимит 100000 инструкций".to_owned());}
+    if !cfg.complete {limitations.push("CFG содержит некорректные или неподдержанные переходы".to_owned());}
+    if !cfg.stack_analysis_complete {limitations.push("Полный анализ operand stack не подтверждён".to_owned());}
+    if cfg.exception_handler_count>0 {limitations.push("Области исключений сохранены в CFG, но не преобразованы в try/catch-псевдокод".to_owned());}
+    if !cfg.natural_loops.is_empty() {limitations.push("Циклы определены по dominator/back-edge; структурированный Java-код циклов пока не генерируется".to_owned());}
+    JvmMethodReconstruction{instructions,basic_blocks:cfg.basic_blocks.clone(),natural_loops:cfg.natural_loops.clone(),complete,limitations}
+}
+
 /// Extracts structural class metadata and direct symbolic method references.
 /// It does not interpret bytecode control flow or prove that references execute.
 pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, String> {
@@ -2503,6 +2619,7 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
         let mut declared_exceptions = Vec::new();
         let mut invocations = Vec::new();
         let mut control_flow = None;
+        let mut reconstruction = None;
         for _ in 0..attribute_count {
             let attribute_name = cp_utf8(&pool, class_u16(bytes, &mut pos)?)?;
             let length_bytes = bytes.get(pos..pos.checked_add(4).ok_or("Method attribute offset overflow")?)
@@ -2547,6 +2664,7 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
                     cfg.exception_handler_count=exception_ranges.len()+invalid_catch_entries;
                     cfg.invalid_exception_ranges+=invalid_catch_entries;
                     cfg.complete &= exception_table_complete;
+                    reconstruction=Some(reconstruct_jvm_method(code,&pool,&cfg));
                     control_flow=Some(cfg);
                 }
             }
@@ -2576,6 +2694,7 @@ pub fn inspect_class_structure(bytes: &[u8]) -> Result<ClassStructureReport, Str
             declared_exceptions,
             invocations,
             control_flow,
+            reconstruction,
         });
     }
     let class_attribute_count = class_u16(bytes, &mut pos)?;
