@@ -832,7 +832,7 @@ fn java_mask_string_literals(source:&str)->String{
                 if bytes[i]==b'\\' {
                     // Escaped quotes do not terminate a literal.
                     masked[i]=b' ';
-                    if i+1<bytes.len(){masked[i+1]=if bytes[i+1]==b'\\n'{b'\\n'}else{b' '};}
+                    if i+1<bytes.len(){masked[i+1]=if bytes[i+1]==b'\n'{b'\n'}else{b' '};}
                     i=(i+2).min(bytes.len());
                     continue;
                 }
@@ -842,7 +842,7 @@ fn java_mask_string_literals(source:&str)->String{
                 if closes {i+=delimiter;break;}
                 i+=1;
             }
-            for byte in &mut masked[start..i]{if *byte!=b'\\n'&&*byte!=b'\\r'{*byte=b' ';}}
+            for byte in &mut masked[start..i]{if *byte!=b'\n'&&*byte!=b'\r'{*byte=b' ';}}
         } else if bytes[i]==b'\\'' {
             let start=i;
             i+=1;
@@ -851,7 +851,7 @@ fn java_mask_string_literals(source:&str)->String{
                 if bytes[i]==b'\\'' {i+=1;break;}
                 i+=1;
             }
-            for byte in &mut masked[start..i]{if *byte!=b'\\n'&&*byte!=b'\\r'{*byte=b' ';}}
+            for byte in &mut masked[start..i]{if *byte!=b'\n'&&*byte!=b'\r'{*byte=b' ';}}
         } else {i+=1;}
     }
     String::from_utf8_lossy(&masked).into_owned()
