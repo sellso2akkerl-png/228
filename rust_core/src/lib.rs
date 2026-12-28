@@ -1887,7 +1887,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
                 for off in offsets {
                     let target=pc as i64+off;
                     if target<0 || target>=code.len() as i64 {invalid_branch_targets+=1;}
-                    else { if target <= pc as i64 { backward_branch_edges += 1; backward_switch_edges += 1; backward_branch_targets.insert(target as usize); } leaders.insert(target as usize); pending_branch_targets.push(target as usize);}
+                    else { if target <= pc as i64 { backward_branch_edges += 1; backward_switch_edges += 1; backward_branch_targets.insert(target as usize); backward_edges.push(JvmBackEdge { source_offset: pc, target_offset: target as usize, kind: "switch".to_owned() }); } leaders.insert(target as usize); pending_branch_targets.push(target as usize);}
                 }
                 let total=1+pad+8+(pairs as usize)*8;
                 if pc+total<code.len(){leaders.insert(pc+total);}
