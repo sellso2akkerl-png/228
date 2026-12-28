@@ -845,7 +845,7 @@ pub fn compare_decompiler_outputs(root:&Path)->Result<serde_json::Value,String>{
     // viewer remains usable. Exclude those paths from Procyon scoring and attribution.
     let fallback_manifest=root.join("procyon_fallbacks.txt");
     let procyon_fallbacks:HashSet<String>=fs::read_to_string(&fallback_manifest).unwrap_or_default()
-        .lines().map(|line|line.trim().replace('\\\\',"/"))
+        .lines().map(|line|line.trim().replace('\\',"/"))
         .filter(|line|!line.is_empty()&&is_safe_archive_path(line)).collect();
     let mut aggregate_java_bytes=0u64;
     for (name,dir) in [("CFR","decompiled"),("Vineflower","decompiled_vineflower"),("Procyon","decompiled_procyon")]{
