@@ -378,6 +378,10 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     let mut total=0u64;let mut methods_set=HashSet::new();let mut class_hierarchy=HashMap::<String,Vec<String>>::new();let mut duplicate_class_names=HashSet::<String>::new();let mut method_index_truncated=false;
     let mut summary=ClassGraphSummary{classes_parsed:0,classes_with_errors:0,duplicate_class_names:0,methods:0,invocation_sites:0,direct_invocation_sites:0,invokedynamic_sites:0,internal_method_links:0,unresolved_method_links:0,entry_point_candidates:0,method_index_truncated:false,api_families:BTreeMap::new(),methods_with_code:0,methods_with_incomplete_cfg:0,total_basic_blocks:0,total_branches:0,total_conditional_branches:0,total_switches:0,invalid_branch_targets:0,total_exception_handlers:0,valid_exception_handlers:0,invalid_exception_ranges:0,total_exception_edges:0,methods_with_complete_stack_analysis:0,total_stack_underflows:0,max_observed_stack_height:0};
     let mut class_lines=Vec::new();let mut entry_lines=Vec::new();
+    let mut reconstruction_lines=Vec::<String>::new();
+    let mut reconstruction_method_count=0usize;
+    let mut reconstruction_instruction_count=0usize;
+    let mut reconstruction_truncated=false;
     for file in &files{
         let size=match fs::metadata(file){Ok(v)=>v.len(),Err(_)=>{summary.classes_with_errors+=1;continue;}};
         if size>8*1024*1024{summary.classes_with_errors+=1;continue;}
@@ -396,6 +400,33 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
             csv_quote(class.super_name.as_deref().unwrap_or("")),
             csv_quote(&class.interfaces.join("|")),class.fields_count,class.methods_count));
         for method in &class.methods{
+            if let Some(reconstruction)=&method.reconstruction {
+                if reconstruction_method_count<5_000 && reconstruction_lines.len()<150_000 {
+                    reconstruction_method_count+=1;
+                    reconstruction_lines.push(format!("\n{}#{}{}",class.class_name,method.name,method.descriptor));
+                    reconstruction_lines.push(format!("  decode_complete: {}",reconstruction.complete));
+                    for block in &reconstruction.basic_blocks {
+                        reconstruction_lines.push(format!("  BLOCK_{:04x}..{:04x} reachable={} pred={:?} succ={:?}",
+                            block.start_offset,block.end_offset,block.reachable,block.predecessor_offsets,block.successor_offsets));
+                    }
+                    for loop_info in &reconstruction.natural_loops {
+                        reconstruction_lines.push(format!("  NATURAL_LOOP header={:04x} back_edges={:?} body={:?}",
+                            loop_info.header_offset,loop_info.back_edge_source_offsets,loop_info.body_block_offsets));
+                    }
+                    for instruction in &reconstruction.instructions {
+                        if reconstruction_lines.len()>=150_000 { reconstruction_truncated=true; break; }
+                        let targets=if instruction.branch_targets.is_empty(){String::new()}else{format!(" -> {:?}",instruction.branch_targets)};
+                        let reference=instruction.symbolic_reference.as_ref().map(|v|format!(" ; {v}")).unwrap_or_default();
+                        let stack=instruction.stack_effect_slots.map(|(pop,push)|format!(" ; stack -{pop} +{push}")).unwrap_or_default();
+                        reconstruction_lines.push(format!("  {:04x}: {} {}{}{}{}",
+                            instruction.offset,instruction.mnemonic,instruction.operands_hex,targets,reference,stack));
+                        reconstruction_instruction_count+=1;
+                    }
+                    for limitation in &reconstruction.limitations {
+                        reconstruction_lines.push(format!("  LIMITATION: {limitation}"));
+                    }
+                } else { reconstruction_truncated=true; }
+            }
             if let Some(cfg)=&method.control_flow {
                 summary.methods_with_code+=1;
                 summary.methods_with_incomplete_cfg+=usize::from(!cfg.complete);
@@ -478,6 +509,22 @@ pub fn analyze_class_directory_graph(root:&Path)->Result<ClassGraphSummary,Strin
     for line in &entry_lines{entry_report.push_str(line);entry_report.push('\n');}
     let coverage=format!("RUST BYTECODE COVERAGE\nCLASS files found: {}\nParsed: {}\nParse/size/read errors: {}\nMethods: {}\nMethods with Code: {}\nMethods with incomplete CFG: {}\nStructural basic blocks: {}\nBranches: {}\nConditional branches: {}\nSwitch instructions: {}\nInvalid branch targets: {}\nException table entries: {}\nValid exception handlers: {}\nInvalid exception ranges: {}\nConservative exception edges: {}\nInvocation sites: {}\n\nLimits: 20,000 CLASS files, 8 MiB each, 512 MiB aggregate input.\nCFG is a bounded structural pass over instruction lengths and branch offsets; it is not verifier-grade and does not establish semantic reachability. Exception ranges are validated against decoded instruction boundaries; protected blocks receive conservative handler edges. This is structural, not verifier-grade, and does not model which individual instructions can throw. Invalid targets and incomplete decoding are counted. Stack-height analysis covers a bounded stack-slot subset, conditional and unconditional branches, tableswitch/lookupswitch targets, equal-height merges, local/array operations, exception-handler entry heights, direct invocation effects, and field access effects when constant-pool descriptors resolve. It does not perform JVM type verification; category-2 arithmetic/stack operations, jsr/ret, unresolved calls/fields and verifier-grade frame semantics remain unsupported. Direct invocation links remain symbolic; reflection, bootstrap handles, indirect dispatch and runtime-generated calls are not fully resolved.\n",
         files.len(),summary.classes_parsed,summary.classes_with_errors,summary.methods,summary.methods_with_code,summary.methods_with_incomplete_cfg,summary.total_basic_blocks,summary.total_branches,summary.total_conditional_branches,summary.total_switches,summary.invalid_branch_targets,summary.total_exception_handlers,summary.valid_exception_handlers,summary.invalid_exception_ranges,summary.total_exception_edges,summary.invocation_sites);
+    let mut reconstruction_report=format!(
+        "BEBEBE X · JVM BYTECODE RECONSTRUCTION IR\\nMethods emitted: {}\\nInstructions emitted: {}\\nTruncated by report bounds: {}\\n\\nThis is a symbolic instruction/CFG listing, not reconstructed Java source. Unsupported semantics are marked as limitations; instruction operands remain hexadecimal when not resolved.\\n",
+        reconstruction_method_count,reconstruction_instruction_count,reconstruction_truncated
+    );
+    for line in &reconstruction_lines {
+        if reconstruction_report.len().saturating_add(line.len()).saturating_add(1)>8*1024*1024 {
+            reconstruction_truncated=true;
+            break;
+        }
+        reconstruction_report.push_str(line);
+        reconstruction_report.push('\\n');
+    }
+    if reconstruction_truncated {
+        reconstruction_report.push_str("\\nREPORT LIMIT REACHED: additional methods/instructions were omitted.\\n");
+    }
+    fs::write(root.join("jvm_bytecode_reconstruction.txt"),reconstruction_report).map_err(|e|e.to_string())?;
     fs::write(root.join("asm_analysis.csv"),asm_csv).map_err(|e|e.to_string())?;
     fs::write(root.join("protection_method_map.txt"),method_report).map_err(|e|e.to_string())?;
     fs::write(root.join("protection_class_map.txt"),class_report).map_err(|e|e.to_string())?;
@@ -2468,7 +2515,7 @@ fn jvm_instruction_length(code: &[u8], pc: usize) -> Option<usize> {
         0xc4=>{let next=*code.get(pc+1)?;if next==0x84{6}else if (0x15..=0x19).contains(&next)||(0x36..=0x3a).contains(&next)||next==0xa9{4}else{return None;}},
         0xaa=>{let pad=(4-((pc+1)%4))%4;let b=pc+1+pad;if b.checked_add(12)?>code.len(){return None;}let low=i32::from_be_bytes(code[b+4..b+8].try_into().ok()?) as i64;let high=i32::from_be_bytes(code[b+8..b+12].try_into().ok()?) as i64;let n=high-low+1;if n<0||n>65536{return None;}1+pad+12+(n as usize)*4},
         0xab=>{let pad=(4-((pc+1)%4))%4;let b=pc+1+pad;if b.checked_add(8)?>code.len(){return None;}let n=i32::from_be_bytes(code[b+4..b+8].try_into().ok()?);if n<0||n>65536{return None;}1+pad+8+(n as usize)*8},
-        0x00..=0x0f|0x1a..=0x2d|0x3b..=0x4e|0x57..=0x83|0x85..=0x98|0xac..=0xb1|0xbe..=0xbf|0xc2..=0xc3=>1,
+        0x00..=0x0f|0x1a..=0x35|0x3b..=0x56|0x57..=0x83|0x85..=0x98|0xac..=0xb1|0xbe..=0xbf|0xc2..=0xc3=>1,
         _=>return None,
     };
     if pc.checked_add(len)?<=code.len(){Some(len)}else{None}
@@ -5860,6 +5907,51 @@ mod resource_extraction_summary_tests {
         assert!(summarize_resource_extraction(std::path::Path::new("."), "sample.zip", 0).is_err());
     }
 }
+ 
+#[cfg(test)]
+mod jvm_reconstruction_ir_tests {
+    use super::{analyze_jvm_control_flow, jvm_instruction_length, reconstruct_jvm_method, CpItem};
+
+    #[test]
+    fn decodes_valid_single_byte_array_and_stack_instructions() {
+        let code=[0x2e,0x4f,0x57,0x59,0x60,0xac];
+        for (offset,expected) in [(0,1),(1,1),(2,1),(3,1),(4,1),(5,1)] {
+            assert_eq!(jvm_instruction_length(&code,offset),Some(expected));
+        }
+    }
+
+    #[test]
+    fn reconstructs_instruction_offsets_and_basic_block_metadata() {
+        let code=[0x05,0x06,0x60,0xac];
+        let cfg=analyze_jvm_control_flow(&code);
+        let report=reconstruct_jvm_method(&code,&vec![CpItem::Empty],&cfg);
+        assert!(report.complete);
+        assert_eq!(report.instructions.len(),4);
+        assert_eq!(report.instructions[0].mnemonic,"iconst_2");
+        assert_eq!(report.instructions[2].mnemonic,"iadd");
+        assert_eq!(report.instructions[3].mnemonic,"ireturn");
+        assert_eq!(report.instructions[2].offset,2);
+        assert_eq!(report.basic_blocks.len(),1);
+    }
+
+    #[test]
+    fn preserves_branch_destinations_in_reconstruction() {
+        let code=[0x03,0x99,0x00,0x04,0x04,0xac];
+        let cfg=analyze_jvm_control_flow(&code);
+        let report=reconstruct_jvm_method(&code,&vec![CpItem::Empty],&cfg);
+        let branch=report.instructions.iter().find(|i|i.mnemonic=="ifeq").unwrap();
+        assert_eq!(branch.branch_targets,vec![5]);
+    }
+
+    #[test]
+    fn marks_truncated_or_reserved_bytecode_as_incomplete() {
+        let cfg=analyze_jvm_control_flow(&[0x10]);
+        let report=reconstruct_jvm_method(&[0x10],&vec![CpItem::Empty],&cfg);
+        assert!(!report.complete);
+        assert!(!report.limitations.is_empty());
+    }
+}
+
 #[cfg(test)]
 mod decompiler_quality_signal_tests {
     use super::java_decompiler_placeholder_count;
