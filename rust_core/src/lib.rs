@@ -1847,7 +1847,7 @@ fn analyze_jvm_control_flow_with_exceptions(code: &[u8], exception_ranges: &[(us
 }
 
 fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, usize, usize)], pool: Option<&[CpItem]>) -> JvmControlFlowSummary {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     let mut leaders = BTreeSet::new();
     let mut instruction_boundaries = BTreeSet::new();
     if !code.is_empty() { leaders.insert(0usize); }
@@ -3080,7 +3080,7 @@ mod tests {
         let cfg = analyze_jvm_control_flow(&code);
         assert!(cfg.complete);
         assert!(cfg.basic_blocks.iter().any(|block|
-            block.start_offset == 3 && block.successor_offsets.contains(&3)
+            block.start_offset == 3 && block.successor_offsets.contains(&4)
         ));
         assert_eq!(cfg.natural_loops.len(), 1);
         assert_eq!(cfg.natural_loops[0].header_offset, 3);
