@@ -1578,6 +1578,7 @@ pub struct JvmControlFlowSummary {
     pub branch_count: usize,
     pub backward_branch_edges: usize,
     pub loop_header_candidates: usize,
+    pub loop_header_offsets: Vec<usize>,
     pub backward_conditional_branch_edges: usize,
     pub backward_unconditional_branch_edges: usize,
     pub backward_switch_edges: usize,
@@ -1937,6 +1938,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
         if !instruction_boundaries.contains(&target) { invalid_branch_targets += 1; }
     }
     backward_branch_targets.retain(|target| instruction_boundaries.contains(target));
+    let loop_header_offsets = backward_branch_targets.iter().copied().collect::<Vec<_>>();
     backward_edges.retain(|edge| instruction_boundaries.contains(&edge.target_offset));
     let mut valid_exception_handlers=0usize;
     let mut invalid_exception_ranges=0usize;
@@ -1959,7 +1961,7 @@ fn analyze_jvm_control_flow_with_pool(code: &[u8], exception_ranges: &[(usize, u
     }
     let (max_stack_height, stack_underflow_count, stack_analysis_complete) =
         analyze_linear_jvm_stack_height(code, exception_ranges, pool);
-    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,
+    JvmControlFlowSummary{instruction_count,basic_block_count:leaders.len(),branch_count,backward_branch_edges,loop_header_candidates:backward_branch_targets.len(),loop_header_offsets,backward_conditional_branch_edges,backward_unconditional_branch_edges,backward_switch_edges,backward_edges,
         conditional_branch_count,switch_count,invalid_branch_targets,
         exception_handler_count:exception_ranges.len(),valid_exception_handlers,
         invalid_exception_ranges,exception_edge_count,max_stack_height,stack_underflow_count,
@@ -2826,6 +2828,7 @@ mod tests {
         assert_eq!(cfg.backward_edges[0].source_offset, 1);
         assert_eq!(cfg.backward_edges[0].target_offset, 0);
         assert_eq!(cfg.backward_edges[0].kind, "conditional");
+        assert_eq!(cfg.loop_header_offsets, vec![0]);
 
         let loop_cfg = analyze_jvm_control_flow(&[0x00, 0xa7, 0xff, 0xff, 0xb1]);
         assert_eq!(loop_cfg.backward_edges[0].kind, "unconditional");
