@@ -815,6 +815,22 @@ fn java_delimiter_imbalance(source:&str)->usize{
     imbalance.saturating_add(stack.len()).saturating_add(usize::from(matches!(state,1|2|4|5)))
 }
 
+fn java_decompiler_placeholder_count(source:&str)->usize{
+    let lower=source.to_ascii_lowercase();
+    [
+        "decompilation failed",
+        "failed to decompile",
+        "could not be decompiled",
+        "error decompiling",
+        "unresolved compilation problem",
+        "method body not available",
+        "throw new unsupportedoperationexception",
+        "throw new runtimeexception(\"decompilation",
+        "/* jadx error */",
+        "/* error */",
+    ].iter().map(|term|lower.match_indices(term).count()).sum()
+}
+
 fn decompiler_quality_score(path:&Path)->Result<i64,String>{
     if fs::metadata(path).map_err(|e|e.to_string())?.len()>5*1024*1024{return Err("Java source exceeds 5 MiB scoring limit".to_owned());}
     let source=fs::read_to_string(path).map_err(|e|e.to_string())?;
@@ -829,13 +845,16 @@ fn decompiler_quality_score(path:&Path)->Result<i64,String>{
     for term in ["decompilation failed","could not load","error decompiling","unsupported feature"]{
         warnings+=lower.match_indices(term).count() as i64;
     }
+    // Penalize known placeholder bodies and explicit decompiler failure markers.
+    // This prevents a long file full of generated stubs from winning on length alone.
+    let placeholder_penalty=(java_decompiler_placeholder_count(&source).min(30) as i64)*3_000;
     // A very large but structurally truncated file must not beat a smaller,
     // complete result merely because the old score rewarded source length.
     // Ignore delimiters inside Java strings, chars, comments and text blocks.
     let delimiter_penalty=(java_delimiter_imbalance(&source).min(100) as i64)*10_000;
     let missing_type_penalty=if type_count==0{10_000}else{0};
     Ok(non_empty+(source.len() as i64/80).min(2000)+type_count*25
-        -warnings*10_000-delimiter_penalty-missing_type_penalty)
+        -warnings*10_000-placeholder_penalty-delimiter_penalty-missing_type_penalty)
 }
 
 pub fn compare_decompiler_outputs(root:&Path)->Result<serde_json::Value,String>{
@@ -5256,6 +5275,30 @@ mod resource_extraction_summary_tests {
         assert!(summarize_resource_extraction(std::path::Path::new("."), "sample.zip", 0).is_err());
     }
 }
+#[cfg(test)]
+mod decompiler_quality_signal_tests {
+    use super::java_decompiler_placeholder_count;
+
+    #[test]
+    fn detects_known_decompiler_failure_stubs() {
+        let source = r#"
+            class Broken {
+                void run() {
+                    throw new UnsupportedOperationException();
+                }
+                // Could not be decompiled
+            }
+        "#;
+        assert_eq!(java_decompiler_placeholder_count(source), 2);
+    }
+
+    #[test]
+    fn accepts_normal_java_without_placeholder_markers() {
+        let source = "class Healthy { int value() { return 7; } }";
+        assert_eq!(java_decompiler_placeholder_count(source), 0);
+    }
+}
+
 #[cfg(test)]
 mod directory_export_summary_tests {
     use super::summarize_directory_export;
