@@ -1096,6 +1096,10 @@ class MainActivity : Activity() {
                 }
 
                 val procyonErrorDetails = StringBuilder()
+                // Keep a manifest so the Rust quality selector never mistakes copied
+                // CFR/Vineflower fallback files for genuine Procyon output.
+                val procyonFallbackManifest = File(destination, "procyon_fallbacks.txt")
+                procyonFallbackManifest.writeText("")
 
                 if (runProcyon) {
                 val androidApiJar = File(cacheDir, "android-api.jar")
@@ -1187,7 +1191,10 @@ class MainActivity : Activity() {
                             val fallbackResult = RustBridge.nativeCopyDecompilerFallback(
                                 destination.absolutePath, fallbackRelative
                             )
-                            if (!fallbackResult.startsWith("ERROR:")) procyonFallbacks++
+                            if (!fallbackResult.startsWith("ERROR:")) {
+                                procyonFallbacks++
+                                procyonFallbackManifest.appendText(fallbackRelative.replace('\\\\', '/') + "\\n")
+                            }
                         } catch (_: Exception) { }
                         if (procyonErrors <= 5) {
                             procyonErrorDetails.appendLine("CLASS: ${classFile.relativeTo(destination).path}")
