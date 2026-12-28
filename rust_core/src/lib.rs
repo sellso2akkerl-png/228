@@ -841,6 +841,12 @@ fn decompiler_quality_score(path:&Path)->Result<i64,String>{
 pub fn compare_decompiler_outputs(root:&Path)->Result<serde_json::Value,String>{
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     let mut maps=Vec::<(&str,BTreeMap<String,PathBuf>)>::new();
+    // Procyon failures are populated with a copied CFR/Vineflower source so the
+    // viewer remains usable. Exclude those paths from Procyon scoring and attribution.
+    let fallback_manifest=root.join("procyon_fallbacks.txt");
+    let procyon_fallbacks:HashSet<String>=fs::read_to_string(&fallback_manifest).unwrap_or_default()
+        .lines().map(|line|line.trim().replace('\\\\',"/"))
+        .filter(|line|!line.is_empty()&&is_safe_archive_path(line)).collect();
     let mut aggregate_java_bytes=0u64;
     for (name,dir) in [("CFR","decompiled"),("Vineflower","decompiled_vineflower"),("Procyon","decompiled_procyon")]{
         let base=root.join(dir);let mut map=BTreeMap::new();
@@ -852,7 +858,10 @@ pub fn compare_decompiler_outputs(root:&Path)->Result<serde_json::Value,String>{
                     aggregate_java_bytes=aggregate_java_bytes.saturating_add(size);
                     if aggregate_java_bytes>MAX_TOTAL_UNCOMPRESSED{break;}
                     let rel=p.strip_prefix(&base).map_err(|e|e.to_string())?.to_string_lossy().replace('\\',"/");
-                    if is_safe_archive_path(&rel){map.insert(rel,p);}
+                    if is_safe_archive_path(&rel)
+                        && !(name=="Procyon" && procyon_fallbacks.contains(&rel)) {
+                        map.insert(rel,p);
+                    }
                 }
             }
         }
