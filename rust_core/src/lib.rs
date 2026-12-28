@@ -2900,7 +2900,7 @@ mod tests {
     fn projects_branch_edges_to_basic_blocks() {
         // Block 0 contains a conditional branch at offset 0; its fall-through
         // block begins at 3 and the branch target is also a block leader.
-        let code = [0x99, 0x00, 0x06, 0x00, 0xa7, 0xff, 0xfc, 0xb1];
+        let code = [0x99, 0x00, 0x07, 0x00, 0xa7, 0xff, 0xfc, 0xb1];
         let cfg = analyze_jvm_control_flow(&code, &[]);
         assert!(cfg.complete);
         assert!(cfg.basic_block_edges.iter().any(|edge|
@@ -2909,7 +2909,7 @@ mod tests {
                 && edge.kind == "conditional"
         ));
         assert!(cfg.basic_block_edges.iter().any(|edge|
-            edge.source_block_offset == 4
+            edge.source_block_offset == 3
                 && edge.target_block_offset == 0
                 && edge.kind == "unconditional"
         ));
