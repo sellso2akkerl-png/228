@@ -1120,6 +1120,15 @@ class MainActivity : Activity() {
                         vineflowerMonitor.join(1500)
                         vineflower.clearContext()
                     }
+                    // Some Vineflower builds emit flat Java files even when package
+                    // declarations are present. Rebuild the package tree from source
+                    // declarations without changing Vineflower itself.
+                    val normalized = normalizeJavaPackageTree(vineflowerDir)
+                    File(destination, "vineflower_layout.txt").writeText(
+                        "Package paths normalized: ${normalized.moved}\n" +
+                        "Name collisions preserved with suffixes: ${normalized.collisions}\n",
+                        Charsets.UTF_8
+                    )
                     } catch (e: Throwable) {
                         vineflowerErrors++
                         vineflowerErrorMessage = e.stackTraceToString()
@@ -1299,6 +1308,45 @@ class MainActivity : Activity() {
                 val bestCount = comparisonCounts[0].toInt()
                 val comparisonRows = comparisonCounts[1].toInt()
                 val javaCount = filesUnder(javaDir, "java").size
+
+                // Export a human-readable index beside the preserved directory tree.
+                // This makes the ZIP self-describing without flattening package paths.
+                val outputIndex = buildString {
+                    appendLine("BEBEBE X — ИНДЕКС РЕЗУЛЬТАТОВ")
+                    appendLine("Исходный архив: $sourceName")
+                    appendLine("Извлечено файлов: $extracted")
+                    appendLine("CLASS-файлов: ${classFiles.size}")
+                    appendLine("JAR-файлов: ${jarFiles.size}")
+                    appendLine()
+                    appendLine("СТРУКТУРА")
+                    appendLine("Экспортный ZIP: sources/{cfr,vineflower,procyon,best}/, resources/, libraries/, reports/.")
+                    appendLine("Внутренние результаты движков сохраняют исходную структуру пакетов.")
+                    appendLine("Вложенные JAR/ZIP сохраняются в libraries/ с путями относительно исходного архива.")
+                    appendLine("input files remain in their original archive-relative paths.")
+                    appendLine("decompiled/ — исходники CFR")
+                    appendLine("decompiled_vineflower/ — исходники Vineflower")
+                    appendLine("decompiled_procyon/ — исходники Procyon (включая явно отмеченные fallback-копии)")
+                    appendLine("decompiled_best/ — выбранный вариант; путь пакета сохранён")
+                    appendLine("rust_archive_inventory.json — инвентаризация архива")
+                    appendLine("rust_class_analysis.json — анализ CLASS-структур")
+                    appendLine("protection_analysis_report.txt — статические индикаторы защиты, если анализ завершён")
+                    appendLine("asm_analysis.csv — статический анализ байткода")
+                    appendLine("engine_comparison.csv — сравнение исходников декомпиляторов")
+                    appendLine()
+                    appendLine("РЕЗУЛЬТАТЫ")
+                    appendLine("CFR Java: ${filesUnder(File(destination, "decompiled"), "java").size}")
+                    appendLine("Vineflower Java: ${filesUnder(File(destination, "decompiled_vineflower"), "java").size}")
+                    appendLine("Procyon Java: ${filesUnder(File(destination, "decompiled_procyon"), "java").size}")
+                    appendLine("Best Java: $bestCount")
+                    appendLine("Строк сравнения: $comparisonRows")
+                    appendLine()
+                    appendLine("ВАЖНО")
+                    appendLine("Папки пакетов и вложенные пути сохраняются; файлы разных движков не смешиваются.")
+                    appendLine("decompiled_best — эвристический выбор, а не гарантия компилируемости.")
+                    appendLine("Анализ защиты и ASM является статическим и диагностическим; он не снимает защиту и не изменяет классы.")
+                    appendLine("Rust reconstruction/CFG отчёты не являются полной реконструкцией Java-исходников.")
+                }
+                File(destination, "RESULTS_INDEX.txt").writeText(outputIndex, Charsets.UTF_8)
                 updateProgress("Сравнение результатов завершено", comparisonRows, comparisonRows, compareStage)
 
                 runOnUiThread {
@@ -1350,6 +1398,51 @@ class MainActivity : Activity() {
                 archiveProcessing.set(false)
             }
         }.start()
+    }
+
+    private data class JavaLayoutResult(val moved: Int, val collisions: Int)
+
+    /**
+     * Restores the directory hierarchy from Java package declarations.
+     * The decompiler output is treated as data: only regular .java files inside
+     * the selected engine directory are moved, and canonical-path checks prevent
+     * writes outside that directory.
+     */
+    private fun normalizeJavaPackageTree(root: File): JavaLayoutResult {
+        if (!root.isDirectory) return JavaLayoutResult(0, 0)
+        val canonicalRoot = root.canonicalFile
+        val candidates = filesUnder(root, "java").sortedBy { it.relativeTo(root).path }
+        var moved = 0
+        var collisions = 0
+        val packagePattern = Regex("""(?m)^\s*package\s+([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)\s*;""")
+        for (source in candidates) {
+            if (!source.isFile || !source.canonicalFile.toPath().startsWith(canonicalRoot.toPath())) continue
+            val text = try { source.readText(Charsets.UTF_8) } catch (_: Exception) { continue }
+            val packageName = packagePattern.find(text)?.groupValues?.getOrNull(1) ?: continue
+            val packageParts = packageName.split('.')
+            if (packageParts.any { it == "." || it == ".." || it.contains('/') || it.contains('\\') }) continue
+            val packageDir = packageParts.fold(canonicalRoot) { parent, part -> File(parent, part) }
+            val targetDir = packageDir.canonicalFile
+            if (!targetDir.toPath().startsWith(canonicalRoot.toPath())) continue
+            if (source.parentFile.canonicalFile == targetDir) continue
+            if (!targetDir.exists() && !targetDir.mkdirs()) continue
+            val stem = source.name.removeSuffix(".java")
+            var target = File(targetDir, source.name)
+            var suffix = 2
+            while (target.exists()) {
+                collisions++
+                target = File(targetDir, "${stem}__duplicate_${suffix}.java")
+                suffix++
+            }
+            try {
+                if (source.renameTo(target)) moved++
+                else {
+                    source.copyTo(target, overwrite = false)
+                    if (source.delete()) moved++
+                }
+            } catch (_: Exception) { /* leave the original output untouched on failure */ }
+        }
+        return JavaLayoutResult(moved, collisions)
     }
 
     private fun filesUnder(root: File, extension: String = ""): List<File> {
@@ -2026,20 +2119,90 @@ class MainActivity : Activity() {
             type = "application/zip"
             putExtra(
                 Intent.EXTRA_TITLE,
-                "BEBEBE_X_5.0_MAX_results.zip"
+                "BEBEBE_X_5.5_results.zip"
             )
         }
 
         startActivityForResult(intent, CREATE_ZIP)
     }
 
+    /** Build a portable export tree without modifying the working extraction. */
+    private fun buildCanonicalExportTree(root: File, staging: File) {
+        if (staging.exists()) check(staging.deleteRecursively()) { "Не удалось очистить временный экспорт" }
+        check(staging.mkdirs() || staging.isDirectory)
+        val engineFolders = listOf(
+            "cfr" to "decompiled",
+            "vineflower" to "decompiled_vineflower",
+            "procyon" to "decompiled_procyon",
+            "best" to "decompiled_best"
+        )
+        engineFolders.forEach { (label, folder) ->
+            val source = File(root, folder)
+            if (source.isDirectory) {
+                source.walkTopDown().filter { it.isFile && it.extension.equals("java", true) }.forEach { file ->
+                    val target = File(staging, "sources/$label/${file.relativeTo(source).path}")
+                    check(target.parentFile?.mkdirs() == true || target.parentFile?.isDirectory == true)
+                    file.copyTo(target, overwrite = true)
+                }
+            }
+        }
+        val resourceExtensions = setOf(
+            "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "xml", "json",
+            "properties", "yml", "yaml", "toml", "txt", "cfg", "ini", "lang",
+            "mcmeta", "ttf", "otf", "woff", "woff2", "ogg", "wav", "mp3"
+        )
+        val excludedRoots = setOf("decompiled", "decompiled_vineflower", "decompiled_procyon", "decompiled_best")
+        root.walkTopDown().filter { it.isFile }.forEach { file ->
+            val relative = file.relativeTo(root)
+            val first = relative.invariantSeparatorsPath.substringBefore('/')
+            if (first in excludedRoots) return@forEach
+            val ext = file.extension.lowercase()
+            val folder = when {
+                ext == "jar" || ext == "zip" -> "libraries"
+                relative.parent == null && ext in setOf("txt", "csv", "json", "html") -> "reports"
+                ext in resourceExtensions -> "resources"
+                else -> null
+            } ?: return@forEach
+            val target = File(staging, "$folder/${relative.path}")
+            check(target.parentFile?.mkdirs() == true || target.parentFile?.isDirectory == true)
+            file.copyTo(target, overwrite = true)
+        }
+        val nestedArchives = root.walkTopDown().filter {
+            it.isFile && (it.extension.equals("jar", true) || it.extension.equals("zip", true))
+        }.map { it.relativeTo(root).invariantSeparatorsPath }.toList()
+        if (nestedArchives.isNotEmpty()) {
+            val libraries = File(staging, "libraries")
+            check(libraries.mkdirs() || libraries.isDirectory)
+            File(libraries, "NESTED_ARCHIVES.txt").writeText(
+                nestedArchives.joinToString("\n", postfix = "\n"), Charsets.UTF_8
+            )
+        }
+        val reports = File(staging, "reports")
+        check(reports.mkdirs() || reports.isDirectory)
+        listOf("RESULTS_INDEX.txt", "vineflower_layout.txt", "procyon_fallbacks.txt").forEach { name ->
+            val source = File(root, name)
+            if (source.isFile) source.copyTo(File(reports, name), overwrite = true)
+        }
+        File(staging, "EXPORT_LAYOUT.txt").writeText(
+            "sources/cfr, sources/vineflower, sources/procyon, sources/best — Java outputs with package paths preserved.\n" +
+            "resources/ — non-executable resources in original archive-relative paths.\n" +
+            "libraries/ — embedded JAR/ZIP files and NESTED_ARCHIVES.txt provenance list.\n" +
+            "reports/ — analysis reports and result index.\n" +
+            "The original working extraction remains unchanged; decompiler outputs are kept separate.\n",
+            Charsets.UTF_8
+        )
+    }
+
     private fun writeExport(uri: Uri) {
         Thread {
             val tempZip = File(cacheDir, "bebebe_export_${System.currentTimeMillis()}.zip")
+            val staging = File(cacheDir, "bebebe_export_tree_${System.currentTimeMillis()}")
             try {
                 val root = resultDir ?: error("Нет папки с результатами")
+                setStatus("Подготовка единой структуры экспорта…")
+                buildCanonicalExportTree(root, staging)
                 setStatus("Rust: создание ZIP…")
-                val nativeResult = RustBridge.nativeCreateDirectoryZip(root.absolutePath, tempZip.absolutePath)
+                val nativeResult = RustBridge.nativeCreateDirectoryZip(staging.absolutePath, tempZip.absolutePath)
                 val summary = RustBridge.nativeSummarizeDirectoryExport(nativeResult)
                 if (summary.startsWith("[BEBEBE_RUST_SUMMARY_ERROR]")) {
                     error(summary.removePrefix("[BEBEBE_RUST_SUMMARY_ERROR]").trim())
@@ -2059,11 +2222,12 @@ class MainActivity : Activity() {
                     }
                 }
                 finishProgress("Экспорт завершён")
-                showResult(summary)
+                showResult(summary + "\n\nЕдиная структура: sources/, resources/, libraries/, reports/.")
             } catch (e: Throwable) {
                 showResult("Ошибка экспорта Rust: ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 tempZip.delete()
+                staging.deleteRecursively()
             }
         }.start()
     }
